@@ -21,7 +21,7 @@ After that the unit starts by itself when it gets power, with the last pattern.
 The results of two checked recordings come with the program: Box 9 of 15 December 2026 and Vertical 6 of 16 December 2026 (results and pictures, no videos).
 To see them, open **Daily log** and press the button of the day, or choose the date. New live days appear next to them.
 A unit that is already installed gets them with the next update; its own results stay.
-Set the clock zone of the Pi **before** the installation, else the times look wrong: `sudo timedatectl set-timezone Asia/Kolkata`
+The unit uses Indian time, also when the Pi itself has another clock zone. Other zone: `sudo ZONE=Europe/London bash install_pi.sh`
 Their pictures are deleted after 60 days like all others; change "Keep defect pictures for" in Settings to keep them longer.
 To leave them out, delete the folder `recorded_days` before the installation.
 

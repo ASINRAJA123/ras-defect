@@ -10,6 +10,9 @@ APP=/opt/creozen
 DATA=/var/lib/creozen
 OLD=$(sed -n 's/.*CREOZEN_PORT=\([0-9]*\).*/\1/p' /etc/systemd/system/creozen.service 2>/dev/null || true)
 PORT=${PORT:-${OLD:-8080}}
+OLDZONE=$(sed -n 's/.* TZ=\([A-Za-z_/]*\).*/\1/p' /etc/systemd/system/creozen.service 2>/dev/null || true)
+ZONE=${ZONE:-${OLDZONE:-Asia/Kolkata}}                 # clock zone of this unit only; the Pi itself keeps its own
+[ -f "/usr/share/zoneinfo/$ZONE" ] || { echo "Unknown clock zone $ZONE"; exit 1; }
 if [ "$PORT" != "$OLD" ] || ! systemctl is-active -q creozen; then
   [ -z "$(ss -Hltn "sport = :$PORT")" ] || { echo "Port $PORT is used by another program. Choose another one: sudo PORT=8090 bash install_pi.sh"; exit 1; }
 fi
@@ -44,7 +47,7 @@ StartLimitIntervalSec=0
 [Service]
 User=creozen
 WorkingDirectory=$APP
-Environment=CREOZEN_DATA=$DATA CREOZEN_RUN=/run/creozen CREOZEN_PORT=$PORT PYTHONUNBUFFERED=1
+Environment=CREOZEN_DATA=$DATA CREOZEN_RUN=/run/creozen CREOZEN_PORT=$PORT PYTHONUNBUFFERED=1 TZ=$ZONE
 RuntimeDirectory=creozen
 ExecStart=$APP/.venv/bin/python -m creozen.unit
 Restart=always
