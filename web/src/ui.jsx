@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { api, clock, day, where } from './api.js'
+import { api, clock, day, site, where } from './api.js'
 
 const paths = {
   live: 'M3 5h18v12H3zM8 21h8M12 17v4',
@@ -54,7 +54,7 @@ export function UnitProvider({ children }) {
   const [ask, setAsk] = useState(null) // what to do after the right PIN
   const [sure, setSure] = useState(null)
   const [note, setNote] = useState(null)
-  const refresh = () => api('/api/session').then(setSession).catch(() => {})
+  const refresh = () => api('/api/session').then((s) => { site.online = !!s.online; setSession({ ...s, known: true }) }).catch(() => setSession((s) => ({ ...s, known: true })))
   useEffect(() => void refresh(), [])
   useEffect(() => {
     if (!note) return
@@ -72,6 +72,7 @@ export function UnitProvider({ children }) {
     } catch (e) {
       if (e.status === 401) {
         setSession((s) => ({ ...s, open: false }))
+        if (site.online) return
         return new Promise((ok) => setAsk({ go: () => run(job, done).then(ok), no: () => ok(undefined) }))
       }
       say(e.message, true)
@@ -104,6 +105,35 @@ export function UnitProvider({ children }) {
       )}
       <div className="notes" role="status" aria-live="polite">{note && <div className={note.bad ? 'note bad' : 'note'}>{note.text}</div>}</div>
     </Ctx.Provider>
+  )
+}
+
+export function Login() {
+  const { refresh } = useUnit()
+  const [pin, setPin] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const send = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      await api('/api/login', { json: { pin } })
+      await refresh()
+    } catch (x) {
+      setError(x.message)
+      setPin('')
+    }
+    setBusy(false)
+  }
+  return (
+    <main className="login">
+      <form className="panel" onSubmit={send}>
+        <h1>Cloth inspection</h1>
+        <label className="field">Password<input type="password" autoComplete="current-password" autoFocus value={pin} onChange={(e) => setPin(e.target.value)} /></label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="main" disabled={busy || !pin}>{busy ? 'Please wait' : 'Log in'}</button>
+      </form>
+    </main>
   )
 }
 
@@ -164,7 +194,7 @@ export function DefectDialog({ d, onClose, onReview, onStep }) {
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [onStep])
-  const names = { marked: 'Marked', close: 'Close-up', clean: 'Without mark' }
+  const names = { marked: 'Marked', close: 'Close-up', ...(site.online ? {} : { clean: 'Without mark' }) }
   return (
     <Dialog title={d.name} onClose={onClose} wide>
       <div className="big">{d.pictures ? <img src={`/images/${d.id}/${view}.jpg`} alt={`${d.name}, ${names[view]}`} /> : <p>The picture was deleted to save space.</p>}</div>

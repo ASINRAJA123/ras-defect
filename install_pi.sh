@@ -48,6 +48,7 @@ StartLimitIntervalSec=0
 User=creozen
 WorkingDirectory=$APP
 Environment=CREOZEN_DATA=$DATA CREOZEN_RUN=/run/creozen CREOZEN_PORT=$PORT PYTHONUNBUFFERED=1 TZ=$ZONE
+EnvironmentFile=-/etc/creozen.env
 RuntimeDirectory=creozen
 ExecStart=$APP/.venv/bin/python -m creozen.unit
 Restart=always

@@ -1,9 +1,7 @@
 """The web page's server: reads what the inspection saved and passes on what the operator chose."""
 import asyncio
-import csv
 import hashlib
 import hmac
-import io
 import json
 import os
 import re
@@ -11,14 +9,14 @@ import secrets
 import shutil
 import sys
 import time
-from datetime import datetime, timedelta
 from pathlib import Path
 
 from aiohttp import web
 
-from . import camera, db
+from . import camera, db, report
 from .engine import Engine
 from .pattern import Pattern
+from .report import chosen_days, defect, off_kinds, times
 from .settings import DEFECTS, SCHEMA, clean
 
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
@@ -66,6 +64,8 @@ def set_pin(c, pin):
 
 
 def logged_in(req):
+    if hmac.compare_digest(req.headers.get("X-Creozen-Key", ""), req.app["state"]["key"]):
+        return True                                            # creozen/cloud.py, which runs on this unit
     return req.app["state"]["sessions"].get(req.cookies.get("creozen", ""), 0) > time.time()
 
 
@@ -220,13 +220,6 @@ async def restart(req):
 
 
 # ---------------------------------------------------------------- defects
-def defect(r):
-    d = dict(r)
-    d["name"] = DEFECTS.get(d["kind"], (d["kind"],))[0]
-    d["pictures"] = bool(d["folder"]) and (db.IMAGES / d["folder"] / "close.jpg").exists()
-    return d
-
-
 @routes.get("/api/alarms")
 async def alarms(req):
     """For lights and buzzers. Without "after": only the newest number. With it: every defect since then, oldest first. Keep this stable."""
@@ -438,225 +431,15 @@ async def learn_end(req):
 
 
 # ---------------------------------------------------------------- daily log
-def off_kinds(c):
-    """Defects that are switched off are not shown and not counted, also old ones."""
-    s = db.settings(c)
-    return [k for k in DEFECTS if not s[f"{k}.on"]]
-
-
-def shifts(s):
-    marks = [(name, s[key]) for name, key in (("A", "shift_a"), ("B", "shift_b"), ("C", "shift_c"))][:s["shifts"]]
-    return sorted(marks, key=lambda m: m[1])
-
-
-def at(day, hhmm):
-    return day.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
-
-
-def working_day(c, t):
-    """A working day begins with the first shift, so the night shift stays on the day on which it began."""
-    return (t if t >= at(t, shifts(db.settings(c))[0][1]) else t - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-
-
-def today(c):
-    return working_day(c, datetime.now())
-
-
-def chosen_days(c, q):
-    """First and last working day of the question, as real start and end."""
-    def day(key, default):
-        try:
-            return datetime.strptime(q[key], "%Y-%m-%d") if q.get(key) else default
-        except ValueError:
-            raise web.HTTPBadRequest(text="a date like 2026-12-16 is needed")
-    if q.get("from"):
-        a = day("from", None)
-    else:                                                      # without a date: the newest working day with something in it
-        last = c.execute("SELECT MAX(COALESCE(ended, started)) m FROM periods").fetchone()["m"]
-        a = min(today(c), working_day(c, datetime.fromtimestamp(last - 1)) if last else today(c))
-    b = day("to", a)
-    if not timedelta(0) <= b - a <= timedelta(days=366):
-        raise web.HTTPBadRequest(text="Please choose at most one year")
-    first = shifts(db.settings(c))[0][1]
-    return a, b, at(a, first).timestamp(), at(b + timedelta(days=1), first).timestamp()
-
-
-def times(c, a, b):
-    """Seconds per state inside a..b, and the single periods."""
-    out, periods = {"RUNNING": 0.0, "STOPPED": 0.0, "UNKNOWN": 0.0, "NO CAMERA": 0.0}, []
-    for r in c.execute("SELECT * FROM periods WHERE started<? AND COALESCE(ended, started)>? ORDER BY started", (b, a)):
-        s, e = max(r["started"], a), min(r["ended"] or r["started"], b)
-        if e > s:
-            out[r["state"]] += e - s
-            periods.append({"state": r["state"], "from": s, "to": e})
-    return out, periods
-
-
-def master(c, d0, d1):
-    """One line per working day, shift and pattern."""
-    now, out, marks, off = time.time(), [], shifts(db.settings(c)), off_kinds(c)
-    d = d0
-    while d <= d1:
-        begin = [(n, at(d, v).timestamp()) for n, v in marks] + [("", at(d + timedelta(days=1), marks[0][1]).timestamp())]
-        for (shift, s0), (_, s1) in zip(begin, begin[1:]):
-            lines = {}
-            for j in c.execute("SELECT * FROM jobs WHERE started<? AND COALESCE(ended, ?)>? ORDER BY started", (s1, now, s0)).fetchall():
-                x, y = max(s0, j["started"]), min(s1, j["ended"] or now)
-                m = lines.setdefault(j["pattern"], dict(day=d.strftime("%Y-%m-%d"), shift=shift, pattern=j["pattern"], kind=j["kind"], start=None, end=None,
-                                                        working=0.0, idle=0.0, unwatched=0.0, rows=0, defects=0, real=0, false=0, kinds={}))
-                if s0 <= j["started"]:
-                    m["rows"] += j["rows"] - j["not_checked"]
-                t, periods = times(c, x, y)
-                m["working"], m["idle"], m["unwatched"] = m["working"] + t["RUNNING"], m["idle"] + t["STOPPED"], m["unwatched"] + t["UNKNOWN"] + t["NO CAMERA"]
-                seen = [p for p in periods if p["state"] in ("RUNNING", "STOPPED")]
-                if seen:
-                    m["start"] = m["start"] or seen[0]["from"]
-                    m["end"] = seen[-1]["to"]
-                for r in c.execute("SELECT kind, review, COUNT(*) n FROM defects WHERE job_id=? AND ts>=? AND ts<? GROUP BY kind, review", (j["id"], s0, s1)):
-                    if r["kind"] in off:
-                        continue
-                    if r["review"] in ("real", "false"):
-                        m[r["review"]] += r["n"]
-                    if r["review"] != "false":
-                        m["defects"] += r["n"]
-                        m["kinds"][r["kind"]] = m["kinds"].get(r["kind"], 0) + r["n"]
-            for m in lines.values():
-                checked = m["real"] + m["false"]                   # only a person can say whether an alarm was right
-                m["accuracy"] = m["real"] / checked if checked else None
-                m["unreviewed"] = m["defects"] - m["real"]
-                m["machine"] = m["working"] + m["idle"]
-                if m["machine"] >= 1 or m["defects"] or m["false"]:
-                    out.append(m)
-        d += timedelta(days=1)
-    return out
-
-
-def runs(c, a, b):
-    """Which pattern ran from when to when. A short break with the same pattern (a restart) is not a new run."""
-    out, off = [], off_kinds(c)
-    for j in c.execute("SELECT * FROM jobs WHERE started<? AND COALESCE(ended, ?)>? ORDER BY started", (b, time.time(), a)).fetchall():
-        x, y = max(a, j["started"]), min(b, j["ended"] or time.time())
-        t, periods = times(c, x, y)
-        stops = [p["to"] - p["from"] for p in periods if p["state"] == "STOPPED"]
-        if y - x < 1:
-            continue
-        m = out[-1] if out and out[-1]["pattern"] == j["pattern"] and x - out[-1]["to"] < 600 else None
-        if m is None:
-            m = dict(pattern=j["pattern"], kind=j["kind"], how=j["how"], matched=j["matched"], working=0.0, idle=0.0, stops=0, longest=0.0,
-                     rows=0, defects=0, real=0, false=0, kinds={}, **{"from": x})
-            out.append(m)
-        m["to"], m["open"], m["matched"] = y, j["ended"] is None, m["matched"] or j["matched"]
-        m["working"], m["idle"] = m["working"] + t["RUNNING"], m["idle"] + t["STOPPED"]
-        m["stops"], m["longest"] = m["stops"] + len(stops), max([m["longest"], *stops])
-        m["rows"] += j["rows"] - j["not_checked"] if j["started"] >= a else 0
-        for r in c.execute("SELECT kind, review FROM defects WHERE job_id=? AND ts>=? AND ts<?", (j["id"], a, b)):
-            if r["kind"] in off:
-                continue
-            if r["review"] in ("real", "false"):
-                m[r["review"]] += 1
-            if r["review"] != "false":
-                m["defects"] += 1
-                m["kinds"][r["kind"]] = m["kinds"].get(r["kind"], 0) + 1
-    for m in out:
-        m["unreviewed"] = m["defects"] - m["real"]
-    return out
-
-
-def log_rows(c, a, b):
-    """Everything that happened, from the start of the stream to its end."""
-    _, periods = times(c, a, b)
-    out = [{"type": "period", "t": p["from"], **p} for p in periods if p["to"] - p["from"] >= 1]
-    out += [{"type": "defect", "t": r["ts"], **defect(r)} for r in c.execute("SELECT d.*, j.kind pattern_kind FROM defects d LEFT JOIN jobs j ON j.id=d.job_id WHERE ts>=? AND ts<? ORDER BY ts", (a, b))]
-    out += [{"type": "event", "t": r["ts"], "level": r["level"], "text": r["text"]} for r in c.execute("SELECT * FROM events WHERE ts>=? AND ts<?", (a, b))]
-    off = off_kinds(c)
-    out = [r for r in out if r.get("kind") not in off]
-    return sorted(out, key=lambda r: r["t"])
-
-
-def days_with_data(c):
-    """The newest working days on which the camera saw the machine."""
-    out = set()
-    for r in c.execute("SELECT started, COALESCE(ended, started) e FROM periods WHERE state IN ('RUNNING', 'STOPPED') ORDER BY started DESC"):
-        d, last = (working_day(c, datetime.fromtimestamp(t)) for t in (r["started"], max(r["started"], r["e"] - 1)))
-        while d <= last:
-            out.add(d.strftime("%Y-%m-%d"))
-            d += timedelta(days=1)
-        if len(out) >= 14:
-            break
-    return sorted(out)
-
-
 @routes.get("/api/day")
 async def day(req):
-    c = req.app["db"]
-    d0, d1, a, b = chosen_days(c, req.query)
-    t, periods = times(c, a, b)
-    rows = log_rows(c, a, b)
-    return web.json_response({"from": d0.strftime("%Y-%m-%d"), "to": d1.strftime("%Y-%m-%d"), "today": today(c).strftime("%Y-%m-%d"), "days": days_with_data(c), "times": t,
-                              "periods": periods[-3000:], "master": master(c, d0, d1), "runs": runs(c, a, b), "log": rows[-3000:], "cut": len(rows) > 3000, "off": off_kinds(c),
-                              "names": {k: v[0] for k, v in DEFECTS.items()}})
+    return web.json_response(report.day(req.app["db"], req.query))
 
 
-def sheet(name, head, rows):
-    def safe(v):                                               # spreadsheet programs run text that starts with = + - @
-        return "'" + v if isinstance(v, str) and v[:1] in "=+-@\t\r" else v
-    f = io.StringIO()
-    x = csv.writer(f)
-    x.writerow(head)
-    x.writerows([safe(v) for v in r] for r in rows)
-    return web.Response(text="\ufeff" + f.getvalue(), content_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
-
-
-def clock(t):
-    return datetime.fromtimestamp(t).strftime("%H:%M:%S") if t else ""
-
-
-def hms(s):
-    s = int(round(s))
-    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
-
-
-@routes.get("/api/master.csv")
-async def master_csv(req):
-    c = req.app["db"]
-    d0, d1, *_ = chosen_days(c, req.query)
-    kinds = [k for k in DEFECTS if k not in off_kinds(c)]
-    return sheet("creozen_master_table",
-                 ["Date", "Shift", "Pattern", "Pattern type", "Start", "End", "Total machine time", "Total running time", "Total idle time", "Rows checked",
-                  "No. of defects", *[DEFECTS[k][0] for k in kinds], "Accuracy %", "Checked by a person"],
-                 [[m["day"], m["shift"], m["pattern"], {"box": "Boxes", "vertical": "Vertical lines", "horizontal": "Horizontal lines"}.get(m["kind"], ""),
-                   clock(m["start"]), clock(m["end"]), hms(m["machine"]), hms(m["working"]), hms(m["idle"]), m["rows"], m["defects"],
-                   *[m["kinds"].get(k, 0) for k in kinds], "" if m["accuracy"] is None else round(100 * m["accuracy"], 1), m["real"] + m["false"]]
-                  for m in master(c, d0, d1)])
-
-
-@routes.get("/api/patterns.csv")
-async def runs_csv(req):
-    c = req.app["db"]
-    _, _, a, b = chosen_days(c, req.query)
-    kinds = [k for k in DEFECTS if k not in off_kinds(c)]
-    when = lambda t: datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S") if t else ""
-    return sheet("creozen_pattern_runs", ["Pattern", "From", "Until", "Pattern matched at", "Chosen", "Machine time", "Running", "Idle", "Stops", "Longest stop",
-                                          "Rows checked", "Defects", *[DEFECTS[k][0] for k in kinds], "Real", "False"],
-                 [[m["pattern"], when(m["from"]), "" if m["open"] else when(m["to"]), when(m["matched"]), m["how"], hms(m["working"] + m["idle"]), hms(m["working"]),
-                   hms(m["idle"]), m["stops"], hms(m["longest"]), m["rows"], m["defects"], *[m["kinds"].get(k, 0) for k in kinds], m["real"], m["false"]] for m in runs(c, a, b)])
-
-
-@routes.get("/api/log.csv")
-async def log_csv(req):
-    c = req.app["db"]
-    _, _, a, b = chosen_days(c, req.query)
-    out = []
-    for r in log_rows(c, a, b):
-        d = [datetime.fromtimestamp(r["t"]).strftime("%Y-%m-%d"), clock(r["t"])]
-        if r["type"] == "period":
-            out.append(d + [{"RUNNING": "Machine running", "STOPPED": "Machine stopped", "UNKNOWN": "View blocked", "NO CAMERA": "No camera"}[r["state"]],
-                            "", "", "", clock(r["to"]), hms(r["to"] - r["from"]), "", ""])
-        elif r["type"] == "defect":
-            out.append(d + [r["name"], r["alarm"], r["row"], r["place"], "", "", round(r["strength"], 2), r["review"]])
-        else:
-            out.append(d + [r["text"]] + [""] * 7)
-    return sheet("creozen_daily_log", ["Date", "Time", "What", "Alarm", "Row or section", "Place", "Until", "Length", "Strength", "Checked by a person"], out)
+@routes.get("/api/{sheet:(master|patterns|log)}.csv")
+async def sheet(req):
+    name, text = report.SHEETS[req.match_info["sheet"]](req.app["db"], req.query)
+    return web.Response(text=text, content_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # ---------------------------------------------------------------- settings
@@ -730,7 +513,11 @@ async def page(req):
 def make_app():
     app = web.Application(middlewares=[guard], client_max_size=1 << 20)
     app["db"] = db.connect()
-    app["state"] = dict(sessions={}, wrong=0, blocked=0, video=False, task=None)
+    app["state"] = dict(sessions={}, wrong=0, blocked=0, video=False, task=None, key=secrets.token_hex(32))
+    key = db.RUN / "cloud.key"
+    key.unlink(missing_ok=True)
+    key.touch(mode=0o600)
+    key.write_text(app["state"]["key"])
     UPLOADS.mkdir(parents=True, exist_ok=True)
     for f in UPLOADS.iterdir():
         f.unlink(missing_ok=True)

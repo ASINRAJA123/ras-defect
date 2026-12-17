@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import logo from './logo.png'
 import { useApi } from './api.js'
-import { Icon, UnitProvider, useUnit } from './ui.jsx'
+import { Icon, Login, UnitProvider, useUnit } from './ui.jsx'
 import { api } from './api.js'
 import Live from './pages/Live.jsx'
 import Log from './pages/Log.jsx'
@@ -10,12 +10,13 @@ import Settings from './pages/Settings.jsx'
 
 const PAGES = { live: ['Live', Live], log: ['Daily log', Log], patterns: ['Patterns', Patterns], settings: ['Settings', Settings] }
 const now = () => (PAGES[location.hash.slice(2)] ? location.hash.slice(2) : 'live')
-const STATE = { RUNNING: ['Running', 'run'], STOPPED: ['Stopped', 'stop'], UNKNOWN: ['Cannot see', 'off'], STARTING: ['Starting', 'off'], 'NO CAMERA': ['Camera lost', 'warn'] }
+const STATE = { RUNNING: ['Running', 'run'], STOPPED: ['Stopped', 'stop'], UNKNOWN: ['Cannot see', 'off'], STARTING: ['Starting', 'off'], 'NO CAMERA': ['Camera lost', 'warn'], OFFLINE: ['Unit offline', 'warn'] }
 
 function Frame() {
   const [page, setPage] = useState(now)
-  const { data, error } = useApi('/api/status', 1000)
   const { session, refresh } = useUnit()
+  const { data, error } = useApi('/api/status', 1000)
+  useEffect(() => { if (session.online && error?.status === 401) refresh() }, [error])
   useEffect(() => {
     const f = () => setPage(now())
     addEventListener('hashchange', f)
@@ -32,7 +33,7 @@ function Frame() {
         <span className="grow" />
         {data?.pattern && <span className="pat">{data.pattern}</span>}
         <span className={`state ${tone}`}><i />{word}</span>
-        {session.open && <button className="icon" title="Lock settings" aria-label="Lock settings" onClick={() => api('/api/logout', { method: 'POST' }).then(refresh)}><Icon name="lock" /></button>}
+        {session.open && <button className="icon" title={session.online ? 'Log out' : 'Lock settings'} aria-label={session.online ? 'Log out' : 'Lock settings'} onClick={() => api('/api/logout', { method: 'POST' }).then(refresh)}><Icon name="lock" /></button>}
       </header>
       <nav aria-label="Pages">
         {Object.entries(PAGES).map(([k, [n]]) => (
@@ -44,4 +45,11 @@ function Frame() {
   )
 }
 
-export default () => <UnitProvider><Frame /></UnitProvider>
+/** Online everything needs the password; at the unit only settings and patterns need the PIN. */
+function Door() {
+  const { session } = useUnit()
+  if (!session.known) return null
+  return session.online && !session.open ? <Login /> : <Frame />
+}
+
+export default () => <UnitProvider><Door /></UnitProvider>

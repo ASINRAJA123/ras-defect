@@ -1,8 +1,6 @@
 """Every setting the operator can change, with its safe range. The web page is built from this list."""
 import re
 
-from .engine import Limits
-
 # kind: (name on screen, default alarm, explanation)
 DEFECTS = {
     "missing_stitch": ("Missing stitch", "red", "A stitch line is not there"),
@@ -107,6 +105,7 @@ def clean(key, value, cameras=()):
 
 def limits(s):
     """Turns the simple settings into the engine's limits."""
+    from .engine import Limits                                 # here, because the online page has no image tools
     d, f = Limits(), {k: FACTOR[s[f"{k}.sensitivity"]] for k in DEFECTS}
     return Limits(
         missing_ratio=min(d.missing_ratio / f["missing_stitch"], .6), gap_ratio=min(d.gap_ratio / f["stitch_gap"], .5),

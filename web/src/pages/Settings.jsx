@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api.js'
+import { api, site } from '../api.js'
 import { Icon, useUnit } from '../ui.jsx'
 import System from './System.jsx'
 
@@ -54,7 +54,7 @@ export default function Settings({ status }) {
         <h1>Settings</h1>
         <button onClick={reset}>Reset to tested values</button>
       </div>
-      <div className="tabs" role="tablist">{['Defects', 'General', 'Shifts', 'Saving', 'Camera', 'PIN', 'System'].map((t) => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}</button>)}</div>
+      <div className="tabs" role="tablist">{['Defects', 'General', 'Shifts', 'Saving', 'Camera', ...(site.online ? [] : ['PIN']), 'System'].map((t) => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}</button>)}</div>
 
       {tab === 'Defects' && (
         <section className="panel">
@@ -76,14 +76,14 @@ export default function Settings({ status }) {
       )}
       {group && tab !== 'Defects' && (
         <section className="panel form">
-          {group.items.map((i) => (
+          {group.items.filter((i) => !(site.online && i.key === 'camera_url')).map((i) => (
             <div key={i.key} className="setting">
               <label htmlFor={i.key}>{i.label}</label>
               <div>{input(i)} {i.unit && <span className="soft">{i.unit}</span>}</div>
               <p className="soft">{i.help}{i.type === 'int' && ` Between ${i.min} and ${i.max}.`}{wrong.includes(i) && <span className="error"> This value is not allowed.</span>}</p>
             </div>
           ))}
-          {tab === 'Camera' && (
+          {tab === 'Camera' && !site.online && (
             <div className="setting"><span>Test</span><div><button onClick={test} disabled={busy}>{busy ? 'Connecting' : 'Test this camera'}</button>{shot && <img className="test" src={shot} alt="Picture from the camera" />}</div><p className="soft">Shows one picture from the address above. Nothing is changed.</p></div>
           )}
         </section>

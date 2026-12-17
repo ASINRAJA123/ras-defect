@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+/** The online page (Vercel) asks less often than the page of the unit, and not at all while it is hidden. */
+export const site = { online: false }
+
 export async function api(path, options = {}) {
   const o = { ...options }
   if (o.json !== undefined) {
@@ -45,8 +48,8 @@ export function useApi(path, ms = 0) {
     let timer
     let gone = false
     const run = async () => {
-      await load()
-      if (!gone && ms) timer = setTimeout(run, ms)
+      if (!(site.online && document.hidden)) await load()
+      if (!gone && ms) timer = setTimeout(run, site.online ? Math.max(5000, ms * 3) : ms)
     }
     run()
     return () => {

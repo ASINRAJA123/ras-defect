@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { api, day, KIND, useApi } from '../api.js'
+import { api, day, KIND, site, useApi } from '../api.js'
 import { Dialog, useUnit } from '../ui.jsx'
 
 /** Small drawing of the pattern: its real lines, scaled. */
@@ -64,8 +64,8 @@ export default function Patterns({ status: s }) {
       <div className="head">
         <h1>Patterns</h1>
         <div className="row wrap">
-          <button onClick={() => setDialog({ kind: 'file' })}>Upload pattern file</button>
-          <button onClick={() => setDialog({ kind: 'video' })}>Learn from a video</button>
+          {!site.online && <><button onClick={() => setDialog({ kind: 'file' })}>Upload pattern file</button>
+          <button onClick={() => setDialog({ kind: 'video' })}>Learn from a video</button></>}
           <button className="main" disabled={!!L} onClick={() => setDialog({ kind: 'learn' })}>Learn new pattern</button>
         </div>
       </div>
@@ -108,7 +108,7 @@ export default function Patterns({ status: s }) {
             <div className="row wrap">
               {p.active ? <span className="inuse">In use</span> : <button className="main" disabled={!p.usable} onClick={() => use(p)}>Use</button>}
               <button onClick={() => { setDialog({ kind: 'rename', p }); setName(p.name) }}>Rename</button>
-              <a className="button" href={`/api/patterns/${p.id}/download`}>Download</a>
+              {!site.online && <a className="button" href={`/api/patterns/${p.id}/download`}>Download</a>}
               {!p.active && <button onClick={() => remove(p)}>Delete</button>}
             </div>
           </article>

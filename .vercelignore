@@ -1,0 +1,10 @@
+/requirements.txt
+data
+web/dist
+web/node_modules
+recorded_days
+cameras
+patterns
+tools
+install_pi.sh
+.env*

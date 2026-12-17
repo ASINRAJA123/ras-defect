@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, clock, KIND, span, where } from '../api.js'
+import { api, clock, day, KIND, site, span, where } from '../api.js'
 import { Alarm, DefectDialog, useReview, useUnit } from '../ui.jsx'
 
 /** Asks for the next picture only after the last one arrived, so a slow phone never falls behind. */
@@ -19,7 +19,7 @@ function Picture({ ok }) {
           setSrc(u)
           if (url) URL.revokeObjectURL(url)
           url = u
-          wait = 300
+          wait = site.online ? 4000 : 300
         } catch { /* the next try follows */ }
       }
       setTimeout(next, wait)
@@ -46,7 +46,8 @@ export default function Live({ status: s }) {
     <>
       {!s.camera_set && <Banner tone="yellow" title="No camera address yet" text="Enter it on the Settings page." link="settings" />}
       {s.camera_set && s.alive && !s.camera && <Banner tone="red" title="Camera lost" text={`Trying to connect again, for ${span(s.now - s.since)} already. Cloth that passes now is not checked.`} />}
-      {!s.alive && <Banner tone="yellow" title="The inspection is starting" text="This takes a few seconds." />}
+      {s.state === 'OFFLINE' && <Banner tone="red" title="The unit in the factory is not connected" text={s.offline_since ? `Last seen ${day(s.offline_since)}, ${clock(s.offline_since)}. It goes on checking by itself and sends the results later.` : 'It did not send anything yet.'} />}
+      {!s.alive && s.state !== 'OFFLINE' && <Banner tone="yellow" title="The inspection is starting" text="This takes a few seconds." />}
       {s.alive && s.camera_moved && <Banner tone="red" title="The camera was moved" text="Put it back in its old position. Results are not safe until then." />}
       {s.alive && s.mismatch && <Banner tone="red" title="The cloth does not match this pattern" text="Choose the right pattern or learn a new one. No defects are saved until then." link="patterns" />}
       {s.alive && s.doubt && !s.mismatch && <Banner tone="yellow" title="Is this the right pattern?" text="The cloth fits the chosen pattern only partly. Please check it." link="patterns" />}

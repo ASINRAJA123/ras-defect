@@ -1,5 +1,6 @@
 """Starts the whole unit and keeps it alive: one inspection process and one web server.
 python -m creozen.unit"""
+import os
 import signal
 import subprocess
 import sys
@@ -48,6 +49,8 @@ def main():
     first_start(c)
     recorded.add(c)
     parts = [Part("creozen.inspector", sys.argv[1:]), Part("creozen.server")]
+    if os.environ.get("MONGODB_URI"):
+        parts.append(Part("creozen.cloud"))                    # sends the results to the online page
     status = db.RUN / "status.json"
     quit = []
     for s in (signal.SIGTERM, signal.SIGINT):
