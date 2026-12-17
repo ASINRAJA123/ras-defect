@@ -4,11 +4,13 @@ import hashlib
 import hmac
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
 
 import cv2
+import numpy as np
 from pymongo import MongoClient, ReplaceOne
 
 from . import db
@@ -48,8 +50,8 @@ class Cloud:
     def __init__(self):
         self.c = db.connect()
         self.key = os.environ["CREOZEN_KEY"]
-        self.m = MongoClient(os.environ["MONGODB_URI"], serverSelectionTimeoutMS=10000, socketTimeoutMS=30000, maxPoolSize=2)[os.environ.get("MONGODB_DB", "creozen")]
-        self.sent, self.docs, self.have, self.full = {}, {}, None, 0.0
+        self.m = MongoClient(os.environ["MONGODB_URI"], serverSelectionTimeoutMS=10000, socketTimeoutMS=30000, maxPoolSize=4)[os.environ.get("MONGODB_DB", "creozen")]
+        self.sent, self.docs, self.have, self.full, self.watcher = {}, {}, None, 0.0, None
 
     def rows(self):
         """Sends new and changed rows."""
@@ -126,7 +128,31 @@ class Cloud:
             if not late:
                 db.event(self.c, "info", f"Online order: {method} {path} ({'done' if code < 300 else 'refused'})")
 
+    def live(self):
+        """One small picture per second, only while somebody looks at the online page. Each one replaces the last, nothing is kept."""
+        seen = last = None
+        asked = 0.0
+        while True:
+            now = time.monotonic()
+            try:
+                if now - asked > 4:
+                    asked, seen = now, self.m.state.find_one({"_id": "viewer"})
+                if seen and time.time() - seen["at"] < 20:
+                    code, b = local("GET", "/api/live.jpg", raw=True)
+                    if code == 200 and b != last:
+                        last, p = b, cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_COLOR)
+                        p = cv2.resize(p, (960, 540), interpolation=cv2.INTER_AREA)
+                        jpg = cv2.imencode(".jpg", p, [cv2.IMWRITE_JPEG_QUALITY, 60])[1].tobytes()
+                        self.m.state.replace_one({"_id": "live"}, {"_id": "live", "at": time.time(), "jpg": jpg}, upsert=True)
+            except Exception as e:                             # no internet: the results are more important, try again later
+                db.say(f"[cloud] live picture: {type(e).__name__}")
+                time.sleep(10)
+            time.sleep(max(.1, 1 - (time.monotonic() - now)))
+
     def run(self):
+        if self.watcher is None:
+            self.watcher = threading.Thread(target=self.live, daemon=True)
+            self.watcher.start()
         for table, key in (("defects", "ts"), ("periods", "started"), ("jobs", "started"), ("events", "ts")):
             self.m[table].create_index(key)
         self.m.orders.create_index("day", expireAfterSeconds=31 * 86400)
@@ -137,11 +163,6 @@ class Cloud:
             code, s = local("GET", "/api/status")
             if code == 200:
                 self.state("status", s, always=True)
-            v = self.m.state.find_one({"_id": "viewer"})
-            if v and time.time() - v["at"] < 25:               # the live picture is sent only while somebody looks at it
-                code, b = local("GET", "/api/live.jpg", raw=True)
-                if code == 200:
-                    self.m.state.replace_one({"_id": "live"}, {"_id": "live", "at": time.time(), "jpg": b}, upsert=True)
             self.rows()
             if now - slow > 15:
                 slow = now

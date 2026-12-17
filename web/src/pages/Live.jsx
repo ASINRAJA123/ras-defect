@@ -11,6 +11,7 @@ function Picture({ ok }) {
     const next = async () => {
       if (gone) return
       let wait = 1500
+      const began = Date.now()
       if (!document.hidden) {
         try {
           const b = await api('/api/live.jpg', { blob: true })
@@ -19,7 +20,7 @@ function Picture({ ok }) {
           setSrc(u)
           if (url) URL.revokeObjectURL(url)
           url = u
-          wait = site.online ? 4000 : 300
+          wait = site.online ? Math.max(100, 1000 - (Date.now() - began)) : 300
         } catch { /* the next try follows */ }
       }
       setTimeout(next, wait)

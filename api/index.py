@@ -25,7 +25,7 @@ from creozen import db, report
 KEY, PASSWORD = os.environ.get("CREOZEN_KEY", ""), os.environ.get("CREOZEN_ONLINE_PASSWORD", "")
 KEEP = 7 * 86400
 HIDDEN = "********"
-_m = None
+_m, _seen = None, 0.0
 
 
 def mongo():
@@ -133,6 +133,7 @@ def order(m, method, path, data):
 
 
 def answer(method, path, q, data, cookie):
+    global _seen
     inside = logged_in(cookie)
     if path == "/api/session":
         raise Answer(200, {"online": True, "pin_set": True, "open": inside})
@@ -154,7 +155,9 @@ def answer(method, path, q, data, cookie):
             s["now"] += time.time() - at
         raise Answer(200, s)
     if path == "/api/live.jpg":
-        m.state.replace_one({"_id": "viewer"}, {"_id": "viewer", "at": time.time()}, upsert=True)
+        if time.time() - _seen > 5:                            # tells the unit that somebody is watching
+            _seen = time.time()
+            m.state.replace_one({"_id": "viewer"}, {"_id": "viewer", "at": _seen}, upsert=True)
         d = m.state.find_one({"_id": "live"})
         if not d:
             raise Answer(404, {"error": "no picture yet"})
