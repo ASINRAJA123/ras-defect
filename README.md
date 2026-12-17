@@ -103,3 +103,13 @@ cd web && npm install && npm run build     # builds the page into web/dist
 Folders: `creozen/` program, `web/` page, `cameras/` camera positions, `patterns/` patterns for a new unit, `data/` results (on the Pi: `/var/lib/creozen`).
 Service on the Pi: `sudo systemctl status creozen`, messages: `journalctl -u creozen -f`.
 Forgotten PIN: `sudo systemctl stop creozen`, then `sudo sqlite3 /var/lib/creozen/creozen.db "DELETE FROM settings WHERE key='pin'"` (needs `sudo apt install sqlite3`), then `sudo systemctl start creozen` and choose a new one at once.
+
+## Online page (Vercel and MongoDB)
+
+The unit works without it. When `/etc/creozen.env` exists on the Pi, the unit also sends its results to MongoDB, and the page on Vercel shows them from anywhere.
+
+    MONGODB_URI=...      # the address from MongoDB Atlas
+    CREOZEN_KEY=...      # a long random text, the same on the Pi and on Vercel
+
+On Vercel: the same two values and `CREOZEN_ONLINE_PASSWORD` (the password of the online page). Never write them into this repository.
+Online you can do everything except: camera address, camera test, PIN, and uploading files. Without internet the unit goes on checking and sends the rest later.

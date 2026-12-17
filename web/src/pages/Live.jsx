@@ -58,7 +58,7 @@ export default function Live({ status: s }) {
       {s.learn_error && <Banner tone="red" title="Learning did not work" text={s.learn_error} link="patterns" />}
 
       <section className="tiles" aria-label="Today">
-        <Tile label="Machine" value={{ RUNNING: 'Running', STOPPED: 'Stopped', 'NO CAMERA': 'No camera', UNKNOWN: 'Cannot see' }[s.state] || 'Starting'} sub={s.alive ? `for ${span(s.now - (s.since || s.now))}` : ''} />
+        <Tile label="Machine" value={{ RUNNING: 'Running', STOPPED: 'Stopped', 'NO CAMERA': 'No camera', UNKNOWN: 'Cannot see', OFFLINE: 'Not connected' }[s.state] || 'Starting'} sub={s.alive ? `for ${span(s.now - (s.since || s.now))}` : ''} />
         <Tile label="Running today" value={span(t.RUNNING || 0)} sub={on ? `${Math.round((100 * (t.RUNNING || 0)) / on)} % of seen time` : 'no data yet'} />
         <Tile label="Stopped today" value={span(t.STOPPED || 0)} sub={t['NO CAMERA'] > 1 ? `no camera for ${span(t['NO CAMERA'])}` : 'camera always connected'} />
         <Tile label="Red alarms today" value={t.red || 0} sub={`${t.yellow || 0} yellow`} hot={t.red > 0} />
