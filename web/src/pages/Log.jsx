@@ -44,25 +44,37 @@ export default function Log() {
   const [shown, setShown] = useState(300)
   const [open, setOpen] = useState(null)
   const [only, setOnly] = useState(null) // one pattern run: { pattern, from }
+  const [kind, setKind] = useState(null) // one type of defect
   const [newest, setNewest] = useState(false)
   const list = useRef(null)
   const query = new URLSearchParams(Object.entries(days).filter(([, v]) => v)).toString()
   const { data: r, error, reload } = useApi(`/api/day?${query}`, 5000)
   const review = useReview((d) => { if (open) setOpen(d); reload() })
-  const go = (from, to) => { setDays({ from, to }); setShown(300); setOnly(null) }
-  const see = (x) => { setOnly({ pattern: x.pattern, from: x.from }); setTab('defects'); setNewest(true); setShown(300); list.current?.scrollIntoView({ behavior: 'smooth' }) }
+  const go = (from, to) => { setDays({ from, to }); setShown(300); setOnly(null); setKind(null) }
+  const seeKind = (k) => { setOnly(null); setKind(k); setTab('defects'); setNewest(true); setShown(300); list.current?.scrollIntoView({ behavior: 'smooth' }) }
+  const see = (x) => { setKind(null); setOnly({ pattern: x.pattern, from: x.from }); setTab('defects'); setNewest(true); setShown(300); list.current?.scrollIntoView({ behavior: 'smooth' }) }
   const run1 = only && r ? r.runs.find((x) => x.pattern === only.pattern && x.from === only.from) : null
   const rows = useMemo(() => {
     if (!r) return []
     const v = r.log.filter((x) => (tab === 'all' || (tab === 'defects' ? x.type === 'defect' : x.type === 'period' && x.state !== 'RUNNING'))
+      && (!kind || x.kind === kind)
       && (!run1 || (x.t >= run1.from - 1 && (run1.open || x.t <= run1.to) && (x.type !== 'defect' || x.pattern === run1.pattern))))
     return newest ? v.reverse() : v
-  }, [r, tab, run1, newest])
+  }, [r, tab, run1, kind, newest])
   if (error && !r) return <p className="error" role="alert">{error.message}</p>
   if (!r) return <p className="soft">Loading</p>
   const m = r.master
   const sum = (k) => m.reduce((n, x) => n + x[k], 0)
   const kinds = Object.keys(r.names).filter((k) => m.some((x) => x.kinds[k]))
+  const types = kinds.map((k) => {
+    const all = r.log.filter((x) => x.type === 'defect' && x.kind === k)
+    const good = all.filter((x) => x.review !== 'false')
+    const count = (v) => all.filter((x) => x.review === v).length
+    const per = {}
+    for (const x of m) if (x.kinds[k]) per[x.pattern] = (per[x.pattern] || 0) + x.kinds[k]
+    return { k, n: m.reduce((a, x) => a + (x.kinds[k] || 0), 0), per: Object.entries(per), first: good[0], last: good.at(-1), real: count('real'), wrong: count('false'), open: count('') }
+  }).sort((a, b) => b.n - a.n)
+  const none = Object.keys(r.names).filter((k) => !kinds.includes(k) && !r.off.includes(k))
   const run = r.times.RUNNING
   const stop = r.times.STOPPED
   const idle = r.periods.filter((p) => p.state === 'STOPPED')
@@ -121,6 +133,28 @@ export default function Log() {
       </section>
 
       <section className="panel">
+        <header><h2>Defects by type</h2><span className="soft">Press a type to see its defects</span></header>
+        {types.length ? (
+          <div className="wide"><table className="master bytype">
+            <thead><tr><th>Type</th><th>Alarm</th><th>Number</th><th className="num">Share</th><th>Pattern</th><th>First</th><th>Last</th><th>Last picture</th><th>Accuracy</th></tr></thead>
+            <tbody>{types.map((x) => (
+              <tr key={x.k}>
+                <td><button className="link" onClick={() => seeKind(x.k)}>{r.names[x.k]}</button></td>
+                <td>{x.last && <Alarm value={x.last.alarm} />}</td>
+                <td><div className="bar-n"><i style={{ width: `${(100 * x.n) / types[0].n}%` }} /><strong>{x.n}</strong></div></td>
+                <td className="num">{Math.round((100 * x.n) / sum('defects'))} %</td>
+                <td>{x.per.map(([p, n]) => <span key={p} className="line">{p}: {n}</span>)}</td>
+                <td>{x.first ? stamp(x.first.t) : '–'}</td><td>{x.last ? stamp(x.last.t) : '–'}</td>
+                <td>{x.last?.pictures ? <button className="thumb" aria-label={`Open the last picture of ${r.names[x.k]}`} onClick={() => setOpen(x.last)}><img src={`/images/${x.last.id}/close.jpg`} alt="" loading="lazy" /></button> : <span className="soft">–</span>}</td>
+                <td><Accuracy real={x.real} wrong={x.wrong} open={x.open} /></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        ) : <p className="empty">No defects.</p>}
+        {none.length > 0 && <p className="soft">Also checked, none found: {none.map((k) => r.names[k]).join(', ')}.</p>}
+      </section>
+
+      <section className="panel">
         <header><h2>Patterns: what ran from when to when</h2><a className="button" href={`/api/patterns.csv?${query}`}>Download (CSV)</a></header>
         {r.runs.length ? (
           <div className="scroll"><table className="master">
@@ -155,14 +189,20 @@ export default function Log() {
 
       <section className="panel" ref={list}>
         <header>
-          <h2>{run1 ? `${run1.pattern}: ${tab === 'defects' ? 'defects' : tab === 'stops' ? 'stops' : 'log'}` : 'Log from start to end'}</h2>
+          <h2>{kind ? `${r.names[kind]}: all defects of this type` : run1 ? `${run1.pattern}: ${tab === 'defects' ? 'defects' : tab === 'stops' ? 'stops' : 'log'}` : 'Log from start to end'}</h2>
           <div className="row wrap">
-            <div className="switch" role="group" aria-label="Show">{[['all', 'Everything'], ['defects', 'Defects'], ['stops', 'Stops']].map(([k, n]) => <button key={k} className={tab === k ? 'on' : ''} aria-pressed={tab === k} onClick={() => setTab(k)}>{n}</button>)}</div>
+            <div className="switch" role="group" aria-label="Show">{[['all', 'Everything'], ['defects', 'Defects'], ['stops', 'Stops']].map(([k, n]) => <button key={k} className={tab === k ? 'on' : ''} aria-pressed={tab === k} onClick={() => { setTab(k); setKind(null) }}>{n}</button>)}</div>
             <button aria-pressed={newest} onClick={() => setNewest(!newest)}>{newest ? 'Newest first' : 'Oldest first'}</button>
             <a className="button" href={`/api/log.csv?${query}`}>Download (CSV)</a>
           </div>
         </header>
         {run1 && <p className="only"><span>{stamp(run1.from)} {run1.open ? 'until now. New defects appear here by themselves.' : `to ${stamp(run1.to)}`}</span><button onClick={() => { setOnly(null); setTab('all'); setNewest(false) }}>Show all patterns</button></p>}
+        {kinds.length > 0 && tab === 'defects' && (
+          <div className="switch kindpick" role="group" aria-label="Type of defect">
+            <button className={kind ? '' : 'on'} aria-pressed={!kind} onClick={() => setKind(null)}>All types</button>
+            {types.map((x) => <button key={x.k} className={kind === x.k ? 'on' : ''} aria-pressed={kind === x.k} onClick={() => setKind(x.k)}>{r.names[x.k]}{!run1 && ` ${x.n}`}</button>)}
+          </div>
+        )}
         {rows.length ? (
           <div className="wide"><table className="log">
             <thead><tr><th>Date and time</th><th>What</th><th>Place or length</th><th>Picture</th><th>Is it right?</th></tr></thead>

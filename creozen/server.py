@@ -593,7 +593,7 @@ async def day(req):
     t, periods = times(c, a, b)
     rows = log_rows(c, a, b)
     return web.json_response({"from": d0.strftime("%Y-%m-%d"), "to": d1.strftime("%Y-%m-%d"), "today": today(c).strftime("%Y-%m-%d"), "days": days_with_data(c), "times": t,
-                              "periods": periods[-3000:], "master": master(c, d0, d1), "runs": runs(c, a, b), "log": rows[-3000:], "cut": len(rows) > 3000,
+                              "periods": periods[-3000:], "master": master(c, d0, d1), "runs": runs(c, a, b), "log": rows[-3000:], "cut": len(rows) > 3000, "off": off_kinds(c),
                               "names": {k: v[0] for k, v in DEFECTS.items()}})
 
 
