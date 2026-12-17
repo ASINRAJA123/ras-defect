@@ -27,6 +27,8 @@ class Tracker:
         self.ixl = np.stack([np.stack([np.clip(np.round(x - (self.lean0[:, None] + p) * y), 0, self.W - 1) for y in yb])
                              for p in self.PLAY]).astype(np.int32)
 
+    seam = 0.0
+
     def lock(self, h, clean, t, feed):
         """Uses only the cloth that is visible. Returns False when too little is visible."""
         dt = 1 / self.fps if self.last_t is None else max(t - self.last_t, 1e-3)
@@ -53,6 +55,8 @@ class Tracker:
         ph = np.minimum((np.arange(self.H) % P).astype(int), n - 1)
         e = np.bincount(ph, e, n) / np.maximum(np.bincount(ph, minlength=n), 1)
         e = np.convolve(e[np.r_[-1:n, 0]], [.5, 1, .5], "same")[1:-1]
+
+        self.seam = float(e.max() / max(np.median(e), 1e-3))     # cross stitches: 25 and more on boxes, about 2 on cloth without them
 
         def at(y):
             return e[np.minimum(np.mod(y, P).astype(int), n - 1)]

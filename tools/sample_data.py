@@ -43,7 +43,7 @@ for day in range(8):
                 k = random.choice(KINDS[kind])
                 ts, row = random.uniform(t, n), rows + random.randint(1, 150)
                 d = c.execute("INSERT INTO defects(job_id, pattern, kind, alarm, ts, row, row_end, place, strength, review, folder) VALUES(?,?,?,?,?,?,?,?,?,?,'')",
-                              (job, name, k, "yellow" if k in ("open_edge", "cloth_join") else "red", ts, row, row, PLACE[k],
+                              (job, name, k, "yellow" if k == "open_edge" else "red", ts, row, row, PLACE[k],
                                random.uniform(.8, .99) if "stitch" in k or k == "cloth_join" else 60, random.choice(("real",) * 12 + ("false",) + ("",) * 5) if day < 7 else "")).lastrowid
                 if pics.get(k):
                     folder = f"{time.strftime('%Y-%m-%d', time.localtime(ts))}/{d:07d}_{k}"

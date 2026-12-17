@@ -44,7 +44,19 @@ def first_start(c):
     db.put(c, "installed", time.time())
 
 
+def wait_for_clock(most=90):
+    """A Raspberry Pi has no clock of its own: after a power cut it starts with an old time until the network tells the right one.
+    Waits for that, so that no running time or defect is stored with a wrong time. Without network it goes on after `most` s."""
+    sync, t0 = "/run/systemd/timesync", time.monotonic()
+    if not os.path.isdir(sync):                                # another computer
+        return
+    while not os.path.exists(sync + "/synchronized") and time.monotonic() - t0 < most:
+        time.sleep(.5)
+    print(f"[unit] clock checked after {time.monotonic() - t0:.0f} s", flush=True)
+
+
 def main():
+    wait_for_clock()
     c = db.connect()
     first_start(c)
     recorded.add(c)

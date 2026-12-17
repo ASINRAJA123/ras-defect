@@ -27,6 +27,7 @@ POOR_FIT = .4               # share of the learned fit below which the cloth doe
 UNSURE_FIT = .7             # below this the other saved patterns are compared, and results wait
 WAIT_S = 4.0                # every result waits this long, so that a pattern change is noticed before a false alarm is given
 COMPARE_S = 8.0             # seconds of visible cloth for the comparison
+SEAM = 8.0                  # how clearly cross stitches must stand out before cloth can be a box pattern
 SHORT_CUT = 3.0             # seconds without picture after which the position of the cloth is no longer certain
 
 
@@ -42,7 +43,7 @@ class Inspector:
         self.period = self.job = self.engine = self.pattern = self.pattern_id = None
         self.learner = self.learned = None
         self.learn_error = ""
-        self.waiting, self.scouts, self.low_since, self.again, self.connected = [], None, None, 0.0, 0.0
+        self.waiting, self.scouts, self.low_since, self.again, self.connected, self.winner = [], None, None, 0.0, 0.0, None
         self.begin()
         self.recent = []                                   # [(Found, alarm, time)] drawn on the live picture
         self.open = {}                                     # long defects that continue over several rows
@@ -113,7 +114,7 @@ class Inspector:
             elif self.mismatch and good:
                 self.begin()
                 self.event("info", "The cloth matches the pattern again")
-        if self.warm and self.seen_s >= WARM_S and self.bad_s == 0:
+        if self.warm and self.seen_s >= WARM_S and self.bad_s == 0 and self.low_since is None:
             self.warm = False
             self.save(self.held, self.now)
             self.held = []
@@ -136,10 +137,12 @@ class Inspector:
         if self.scouts is None:
             if e.track.fit >= UNSURE_FIT * self.pattern.match or self.seen_s < 5 or t < self.again:
                 return False
-            self.low_since, self.scouts, cams = t, [], {self.cam.id: self.cam}
+            self.low_since, self.scouts, self.winner, cams = t, [], None, {self.cam.id: self.cam}
             for r in self.c.execute("SELECT * FROM patterns WHERE id!=? ORDER BY camera!=?, created DESC LIMIT 6", (self.pattern_id, self.cam.id)).fetchall():
                 try:
                     p = Pattern.from_bytes((db.PATTERNS / r["file"]).read_bytes())
+                    if p.camera != self.cam.id and self.still.ok and not self.still.moved:
+                        continue                           # learned with the camera at another place: cannot be this cloth
                     cam = cams.setdefault(p.camera, None) or Camera(p.camera)
                     cams[p.camera] = cam
                     if p.match and cam.size == self.cam.size:
@@ -153,7 +156,9 @@ class Inspector:
                 pics[s["cam"].id] = s["cam"].straighten(f)[0]
             s["e"].look(pics[s["cam"].id], t)
             if not s["e"].covered:
-                s["fit"].append(s["e"].track.now / s["e"].pat.match)
+                fit = s["e"].track.now / s["e"].pat.match
+                # its long lines may lie like those of another pattern: a box also needs its cross stitches
+                s["fit"].append(fit if not s["e"].cross or s["e"].track.seam > SEAM else 0.0)
         self.own.append(e.track.now / self.pattern.match)
         need = int(COMPARE_S * self.s["fps"])
         if self.scouts and len(self.own) < need:
@@ -161,9 +166,15 @@ class Inspector:
         score = lambda v: sum(v[len(v) // 4:]) / max(len(v) - len(v) // 4, 1)      # the first pictures only find the position
         good = [(score(s["fit"]), s) for s in self.scouts if len(s["fit"]) >= .6 * need]
         best, s = max(good, key=lambda v: v[0], default=(0, None))
-        own, began, self.scouts = score(self.own), self.low_since, None
-        self.low_since, self.again = None, t + 20
-        if not (best >= .7 and best > 1.3 * own):
+        own, began = score(self.own), self.low_since
+        better = best >= .7 and best > 1.3 * own
+        if better and self.winner != s["id"]:              # flat cloth or a person may look like it for a moment: check once more
+            self.winner, self.own = s["id"], []
+            for x in self.scouts:
+                x["fit"] = []
+            return False
+        self.scouts, self.low_since, self.again = None, None, t + 20
+        if not better:
             return False                                   # no better pattern: go on as before
         # the smoothed fit needs a moment to fall, so the cloth changed a little earlier
         changed = self.wall() - (t - began) - WAIT_S
@@ -220,7 +231,7 @@ class Inspector:
             # the same long mark in the next row is one defect, not a new one
             key = (d.kind, d.place)
             last = self.open.get(key)
-            if d.kind in ("open_edge", "heavy_stitch") or (not self.engine.cross and d.kind in ("missing_stitch", "stitch_gap")):
+            if d.kind in ("open_edge", "heavy_stitch", "no_filling") or (not self.engine.cross and d.kind in ("missing_stitch", "stitch_gap")):
                 if last and 0 <= d.row - last[1] <= 2:
                     self.c.execute("UPDATE defects SET row_end=MAX(row_end, ?), strength=MAX(strength, ?) WHERE id=?", (d.row, d.strength, last[0]))
                     self.open[key] = (last[0], d.row)
@@ -269,13 +280,18 @@ class Inspector:
         for img in (full, clean):
             stamp(img, wall)
         for name, img in (("marked", full), ("clean", clean), ("close", crop)):
-            db.write(p / f"{name}.jpg", cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes())
+            db.write(p / f"{name}.jpg", cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes(), safe=True)
 
     def count_rows(self):
         if self.engine.done:
             bad = len(self.engine.done) if self.mismatch else sum(s == "not_checked" for _, s, _, _ in self.engine.done)
             self.c.execute("UPDATE jobs SET rows=rows+?, not_checked=not_checked+? WHERE id=?", (len(self.engine.done), bad, self.job))
             self.engine.done.clear()
+
+    def off_since(self):
+        """The time while the unit itself was off is unknown, not stopped: it is stored as "no camera" from the last sign of life."""
+        r, now = self.c.execute("SELECT MAX(ended) e FROM periods").fetchone(), self.wall()
+        return r["e"] if not self.video and r["e"] and 0 < now - r["e"] < 12 * 3600 else now
 
     def set_period(self, state, wall):
         """Running / stopped / unknown / no camera, without holes."""
@@ -392,7 +408,7 @@ class Inspector:
         while not self.quit:
             if not self.s["camera_url"] and not self.video:
                 self.status(False, 0)
-                self.set_period("NO CAMERA", self.wall())
+                self.set_period("NO CAMERA", self.off_since())
                 time.sleep(1)
                 if self.commands() == "restart":
                     self.load()
@@ -473,7 +489,7 @@ class Inspector:
             self.pictures += 1
             viewer = db.RUN / "viewer"
             watched = viewer.exists() and time.time() - viewer.stat().st_mtime < 8
-            if self.record_path or last_live is None or t - last_live >= (.3 if watched else 5):
+            if self.record_path or last_live is None or t - last_live >= (.15 if watched else 5):
                 last_live = t
                 img = self.picture(f, t)
                 stamp(img, self.wall())

@@ -18,7 +18,10 @@ def may_order(method, path):
 
 
 def has_picture(folder):
-    return bool(folder) and (db.IMAGES / folder / "close.jpg").exists()
+    try:                                                       # an empty file is a picture lost in a power cut
+        return bool(folder) and (db.IMAGES / folder / "close.jpg").stat().st_size > 0
+    except OSError:
+        return False
 
 
 def defect(r):

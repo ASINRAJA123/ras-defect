@@ -28,8 +28,10 @@ strong { font-weight: 700; }
 /* frame */
 .app { display: grid; grid-template: 56px 1fr / 76px minmax(0, 1fr); min-height: 100vh; }
 .top { grid-column: 1 / -1; position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; padding: 0 20px; background: var(--ink); color: #fff; }
-.top img { height: 22px; width: auto; }
-.top .line { color: #a6abb3; border-left: 1px solid #3a3d42; padding-left: 14px; }
+.brand { display: inline-flex; align-items: center; gap: 14px; white-space: nowrap; }
+.brand .zen { height: 20px; width: auto; }
+.brand .by { display: inline-flex; align-items: center; gap: 8px; color: #a6abb3; font-size: 12px; border-left: 1px solid #3a3d42; padding-left: 14px; }
+.brand .by img { height: 15px; width: auto; }
 .top .pat { color: #d5d8dd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .state { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; background: #202226; font-weight: 500; white-space: nowrap; }
 .state i { width: 9px; height: 9px; border-radius: 50%; background: var(--grey); }
@@ -196,7 +198,11 @@ dd { font-weight: 500; }
 @media (max-width: 720px) {
   .app { grid-template: 52px 1fr / minmax(0, 1fr); }
   .top { padding: 0 12px; gap: 10px; }
-  .top .line, .top .pat { display: none; }
+  .top .pat { display: none; }
+  .brand { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .brand .zen { height: 14px; }
+  .brand .by { border: 0; padding: 0; font-size: 10px; gap: 5px; }
+  .brand .by img { height: 10px; }
   nav { position: fixed; top: auto; bottom: 0; left: 0; right: 0; height: 58px; flex-direction: row; padding: 0; border-right: 0; border-top: 1px solid var(--line); }
   nav a { flex: 1; padding: 8px 0; border-left: 0; border-top: 3px solid transparent; font-size: 11px; min-width: 0; }
   main { padding: 14px 12px 130px; }
@@ -230,3 +236,8 @@ button.link { border: 0; background: none; padding: 0; min-height: 0; font-weigh
 .kindpick { flex-wrap: wrap; margin: 0 0 8px; }
 .login { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
 .login form { display: grid; gap: 16px; width: min(360px, 100%); padding: 24px; }
+.login .brand { background: var(--ink); padding: 14px 16px; justify-content: center; }
+.what { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.what i { width: 9px; height: 9px; border-radius: 50%; background: var(--grey); }
+.what.halt i { background: #ff5a4d; }
+.what.lost i { background: var(--ink); }

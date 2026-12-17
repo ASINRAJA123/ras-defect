@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { api, clock, day, site, where } from './api.js'
+import zen from './zenlinen.png'
+import creozen from './logo.png'
 
 const paths = {
   live: 'M3 5h18v12H3zM8 21h8M12 17v4',
@@ -128,6 +130,7 @@ export function Login() {
   return (
     <main className="login">
       <form className="panel" onSubmit={send}>
+        <Brand />
         <h1>Cloth inspection</h1>
         <label className="field">Password<input type="password" autoComplete="current-password" autoFocus value={pin} onChange={(e) => setPin(e.target.value)} /></label>
         {error && <p className="error" role="alert">{error}</p>}
@@ -136,6 +139,13 @@ export function Login() {
     </main>
   )
 }
+
+export const Brand = () => (
+  <span className="brand">
+    <img src={zen} alt="Zen Linen" className="zen" />
+    <span className="by">Powered by <img src={creozen} alt="Creozen" /></span>
+  </span>
+)
 
 function PinDialog({ first, onClose, onOpen }) {
   const [pin, setPin] = useState('')
@@ -175,7 +185,7 @@ export function DefectCard({ d, onOpen }) {
   return (
     <button className="card defect" onClick={() => onOpen(d)}>
       <div className="shot">
-        {d.pictures ? <img src={`/images/${d.id}/close.jpg`} alt="" loading="lazy" /> : <span>Picture deleted</span>}
+        {d.pictures ? <img src={`/images/${d.id}/close.jpg`} alt="" loading="lazy" /> : <span>No picture</span>}
         <Alarm value={d.alarm} />
         {d.review && <span className={`review ${d.review}`}>{d.review === 'real' ? 'Real' : 'False alarm'}</span>}
       </div>
@@ -197,7 +207,7 @@ export function DefectDialog({ d, onClose, onReview, onStep }) {
   const names = { marked: 'Marked', close: 'Close-up', ...(site.online ? {} : { clean: 'Without mark' }) }
   return (
     <Dialog title={d.name} onClose={onClose} wide>
-      <div className="big">{d.pictures ? <img src={`/images/${d.id}/${view}.jpg`} alt={`${d.name}, ${names[view]}`} /> : <p>The picture was deleted to save space.</p>}</div>
+      <div className="big">{d.pictures ? <img src={`/images/${d.id}/${view}.jpg`} alt={`${d.name}, ${names[view]}`} /> : <p>There is no picture: deleted to save space, or lost in a power cut.</p>}</div>
       <div className="row wrap">
         <div className="switch" role="group" aria-label="Picture">
           {Object.entries(names).map(([k, n]) => <button key={k} className={view === k ? 'on' : ''} aria-pressed={view === k} onClick={() => setView(k)}>{n}</button>)}
@@ -225,6 +235,7 @@ const strength = (d) => {
   if (['extra_line', 'cloth_join'].includes(d.kind)) return `${Math.round(100 * Math.min(v, 1))} % of the cloth width`
   if (d.kind === 'heavy_stitch') return `${v.toFixed(1)} times normal`
   if (d.kind === 'colour_stain') return `colour ${v.toFixed(1)} steps off`
+  if (d.kind === 'no_filling') return `${Math.round(100 * v)} % of the stitch lines are flat`
   if (d.kind === 'open_edge') return `${Math.round(100 * v)} % of the edge line is lost`
   return `${v.toFixed(1)} % darker than normal`
 }

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { clock, iso, KIND, span, useApi } from '../api.js'
 import { Alarm, DefectDialog, useReview } from '../ui.jsx'
 
-const STATE = { RUNNING: ['Machine running', 'run'], STOPPED: ['Machine stopped', 'stop'], UNKNOWN: ['View blocked', 'unknown'], 'NO CAMERA': ['No camera', 'nocam'] }
+const STATE = { RUNNING: ['Machine running', 'run'], STOPPED: ['Machine stopped', 'stop'], UNKNOWN: ['View blocked', 'unknown'], 'NO CAMERA': ['Camera disconnected', 'nocam'] }
 const hms = (s) => {
   s = Math.round(s)
   return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
@@ -37,6 +37,8 @@ function Strip({ periods }) {
 }
 
 const Accuracy = ({ real, wrong, open }) => (real + wrong ? <><strong>{Math.round((100 * real) / (real + wrong))} %</strong><span className="soft">{real} of {real + wrong} right{open > 0 && `, ${open} open`}</span></> : <span className="soft">{open > 0 ? 'not checked yet' : '–'}</span>)
+
+const BREAK = { STOPPED: ['Machine stopped', 'halt'], 'NO CAMERA': ['Camera disconnected', 'lost'], UNKNOWN: ['View blocked', ''] }
 
 export default function Log() {
   const [days, setDays] = useState({ from: '', to: '' }) // empty = the newest day with data
@@ -79,6 +81,11 @@ export default function Log() {
   const stop = r.times.STOPPED
   const idle = r.periods.filter((p) => p.state === 'STOPPED')
   const stops = idle.length
+  // a lost camera says nothing about the machine: listed here, but never added to the idle time
+  const lost = r.periods.filter((p) => p.state === 'NO CAMERA')
+  const dark = r.times['NO CAMERA']
+  const blind = r.times.UNKNOWN
+  const breaks = r.periods.filter((p) => p.state !== 'RUNNING')
   const defects = rows.filter((x) => x.type === 'defect')
   const several = r.from !== r.to
   const step = (n) => setOpen((o) => defects[Math.min(Math.max(defects.findIndex((d) => d.id === o.id) + n, 0), defects.length - 1)])
@@ -110,6 +117,7 @@ export default function Log() {
         <div className="tile"><span className="label">Total machine time</span><strong>{hms(run + stop)}</strong><span className="soft">hours : minutes : seconds</span></div>
         <div className="tile"><span className="label">Total running</span><strong>{hms(run)}</strong><span className="soft">{run + stop ? `${Math.round((100 * run) / (run + stop))} % of machine time` : 'no data'}</span></div>
         <div className="tile"><span className="label">Total stopped, idle</span><strong>{hms(stop)}</strong><span className="soft">{stops} {stops === 1 ? 'stop' : 'stops'}</span></div>
+        <div className="tile"><span className="label">Camera disconnected</span><strong>{hms(dark)}</strong><span className="soft">{lost.length} {lost.length === 1 ? 'time' : 'times'}, not in machine time</span></div>
         <div className="tile"><span className="label">Defects</span><strong>{sum('defects')}</strong><span className="soft">{sum('rows')} rows checked</span></div>
         <div className="tile"><span className="label">Accuracy</span><strong>{sum('real') + sum('false') ? `${Math.round((100 * sum('real')) / (sum('real') + sum('false')))} %` : '–'}</strong><span className="soft">{sum('real') + sum('false')} alarms checked by a person</span></div>
       </section>
@@ -174,15 +182,15 @@ export default function Log() {
       </section>
 
       <section className="panel">
-        <header><h2>All idle times</h2><span className="soft">{stops} {stops === 1 ? 'stop' : 'stops'}, {hms(stop)} in total</span></header>
-        {stops ? (
+        <header><h2>All idle times</h2><span className="soft">Machine stopped {hms(stop)}, camera disconnected {hms(dark)}</span></header>
+        {breaks.length ? (
           <div className="wide"><table className="log">
-            <thead><tr><th>No.</th><th>Date</th><th>Pattern</th><th>Stopped at</th><th>Started again</th><th className="num">Idle time</th></tr></thead>
-            <tbody>{idle.map((p, i) => (
-              <tr key={p.from}><td>{i + 1}</td><td>{nice(iso(new Date(p.from * 1000)))}</td><td>{(r.runs.find((x) => p.from >= x.from - 1 && p.from < x.to) || {}).pattern || '–'}</td><td>{clock(p.from)}</td>
-                <td>{p === r.periods.at(-1) ? <span className="soft">not yet, last seen {clock(p.to)}</span> : clock(p.to)}</td><td className="num"><strong>{hms(p.to - p.from)}</strong></td></tr>
+            <thead><tr><th>No.</th><th>Date</th><th>What</th><th>Pattern</th><th>From</th><th>Until</th><th className="num">Machine stopped</th><th className="num">No picture</th></tr></thead>
+            <tbody>{breaks.map((p, i) => (
+              <tr key={p.from}><td>{i + 1}</td><td>{nice(iso(new Date(p.from * 1000)))}</td><td><span className={`what ${BREAK[p.state][1]}`}><i />{BREAK[p.state][0]}</span></td><td>{(r.runs.find((x) => p.from >= x.from - 1 && p.from < x.to) || {}).pattern || '–'}</td><td>{clock(p.from)}</td>
+                <td>{p === r.periods.at(-1) ? <span className="soft">not yet, last seen {clock(p.to)}</span> : clock(p.to)}</td><td className="num">{p.state === 'STOPPED' ? <strong>{hms(p.to - p.from)}</strong> : '–'}</td><td className="num">{p.state === 'STOPPED' ? '–' : hms(p.to - p.from)}</td></tr>
             ))}</tbody>
-            <tfoot><tr><td colSpan="5"><strong>Total idle time</strong></td><td className="num"><strong>{hms(stop)}</strong></td></tr></tfoot>
+            <tfoot><tr><td colSpan="6"><strong>Total</strong></td><td className="num"><strong>{hms(stop)}</strong></td><td className="num"><strong>{hms(dark + blind)}</strong></td></tr></tfoot>
           </table></div>
         ) : <p className="empty">The machine did not stop.</p>}
       </section>

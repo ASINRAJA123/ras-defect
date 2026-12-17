@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from aiohttp import web
+from aiohttp import WSMsgType, web
 
 from . import camera, db, report
 from .engine import Engine
@@ -23,6 +23,7 @@ DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 UPLOADS = db.DATA / "uploads"
 MAX_VIDEO = 2_000_000_000
 DAY = 86400
+MAX_VIEWERS = 10
 HIDDEN = "********"
 routes = web.RouteTableDef()
 
@@ -202,6 +203,53 @@ async def live(req):
         return web.Response(body=(db.RUN / "live.jpg").read_bytes(), content_type="image/jpeg")
     except OSError:
         raise web.HTTPNotFound(text="no picture yet")
+
+
+@routes.get("/api/live.ws")
+async def live_stream(req):
+    """Live pictures through a WebSocket. The page answers after every picture it has shown and only then gets the next one,
+    so a slow phone gets fewer pictures but never old ones."""
+    origin = req.headers.get("Origin")
+    if origin and origin.split("://", 1)[-1] != req.host:
+        return bad("not allowed from another page", 403)
+    if len(req.app["viewers"]) >= MAX_VIEWERS:
+        return bad("too many viewers", 503)
+    ws, shown, p = web.WebSocketResponse(heartbeat=15, max_msg_size=1024), None, db.RUN / "live.jpg"
+    req.app["viewers"].add(ws)
+    try:
+        await ws.prepare(req)
+        touched = 0
+        while not ws.closed:
+            if time.time() - touched > 2:
+                touched = time.time()
+                (db.RUN / "viewer").touch()                    # tells the inspection that somebody is watching
+            try:
+                at = p.stat().st_mtime_ns
+                data = p.read_bytes() if at != shown else None
+            except OSError:
+                data = None
+            if data is None:
+                try:                                           # also notices that the page has gone
+                    m = await ws.receive(timeout=.04)
+                    if m.type != WSMsgType.TEXT:
+                        break
+                except asyncio.TimeoutError:
+                    pass
+                continue
+            shown = at
+            await ws.send_bytes(data)
+            if (await ws.receive()).type != WSMsgType.TEXT:
+                break
+    except ConnectionError:
+        pass
+    finally:
+        req.app["viewers"].discard(ws)
+    return ws
+
+
+async def close_streams(app):
+    for ws in list(app["viewers"]):
+        await ws.close(code=1001)
 
 
 @routes.get("/api/system")
@@ -522,6 +570,8 @@ def make_app():
     for f in UPLOADS.iterdir():
         f.unlink(missing_ok=True)
     (db.RUN / "learn_video.json").unlink(missing_ok=True)
+    app["viewers"] = set()
+    app.on_shutdown.append(close_streams)
     app.add_routes(routes)
     return app
 

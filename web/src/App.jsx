@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import logo from './logo.png'
 import { useApi } from './api.js'
-import { Icon, Login, UnitProvider, useUnit } from './ui.jsx'
+import { Brand, Icon, Login, UnitProvider, useUnit } from './ui.jsx'
 import { api } from './api.js'
 import Live from './pages/Live.jsx'
 import Log from './pages/Log.jsx'
@@ -23,13 +22,12 @@ function Frame() {
     return () => removeEventListener('hashchange', f)
   }, [])
   const [name, Page] = PAGES[page]
-  useEffect(() => { document.title = `${name} – Creozen` }, [name])
+  useEffect(() => { document.title = `${name} – Zen Linen` }, [name])
   const [word, tone] = error ? ['No connection', 'warn'] : STATE[data?.state] || ['…', 'off']
   return (
     <div className="app">
       <header className="top">
-        <img src={logo} alt="creozen" height="24" />
-        <span className="line">Cloth inspection</span>
+        <Brand />
         <span className="grow" />
         {data?.pattern && <span className="pat">{data.pattern}</span>}
         <span className={`state ${tone}`}><i />{word}</span>

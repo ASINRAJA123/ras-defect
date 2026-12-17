@@ -39,6 +39,8 @@ class Limits:
     spot_dark_line: float = 30.0    # same, close to a stitch; and also this much darker than the rest of the stitch
     colour: float = 3.0
     edge_line: float = .95          # share of the edge stitch that must lie on one straight line; less = open edge
+    flat_lines: float = .35         # share of the stitch lines that must be gone together = no filling
+    edge_split: float = 3.0         # strength of the second line beside it: the edge line has become two = open edge
     agree: float = .75              # share of heights where a mark must be seen
     min_views: int = 8
 
@@ -110,6 +112,8 @@ class Engine:
             self.recent.append(pat.normal)
         self.flagged = 0
         self.cloth_map = {}                                # row -> [darkness, picture, time], the last rows
+        self.flat = None                                   # last section where most stitch lines were flat
+        self.edge_signs = [(deque(maxlen=5), deque(maxlen=5)) for _ in range(2)]     # sections with a bent / second edge line
         self.missed, self.joins = {}, deque(maxlen=4)      # rows with a missing stitch / a join
         self.number0 = 0                                   # rows counted before a camera cut
         w2 = (self.xb - self.xa) // 2
@@ -456,6 +460,9 @@ class Engine:
             out += self._judge_join(k, r, s, t)
         out += self._judge_spots(k, r, s, t)
         out += self._judge_colour(k, r, s, t)
+        # the seam of a join is thick and dark: no spot or heavy stitch of its own
+        out = [m for m in out if not (m.kind in ("black_spot", "fold") and any(abs(k - j) <= 1 for j in self.joins)
+                                      or m.kind == "heavy_stitch" and any(abs(k - j) <= 3 for j in self.joins))]
         N = self.normal()
         edges = [0 if m.place == "left edge" else -1 for m in out if m.kind == "open_edge"]
         big, dirt = self._keep_marks(k, r, s, N if checked else None, t, edges)
@@ -481,6 +488,9 @@ class Engine:
         rel = s["ls"] / self.pat.line_ref.T[:, :, None]
         seen = np.isfinite(rel).sum(0)
         best = np.where(seen >= 3, np.where(np.isfinite(rel), rel, -1).max(0), np.nan)
+        # more filling makes all stitches deeper together: only a line that stands out from the others is a heavy stitch
+        deep = np.array([np.median(self.agree(rel[:, i])) for i in range(len(self.pat.lines))])
+        deep = max(1.0, float(np.nanmedian(deep))) if np.isfinite(deep).any() else 1.0
         for i, x in enumerate(self.pat.lines):
             if self.cross and i in (0, len(self.pat.lines) - 1):
                 continue                                   # the side of a box is cloth edge, not a stitch
@@ -499,34 +509,78 @@ class Engine:
                 out.append(self._found(kind, k, r, f"line {i + 1}", 1 - float(np.nanmin(best[i])), t,
                                        [(x - 12, j[0] * h, x + 12, (j[-1] + 1) * h)]))
             heavy = self.agree(rel[:, i])
-            if np.isfinite(heavy).all() and self.pat.line_ref[i].min() >= 4 and np.median(heavy) > self.lim.heavy_ratio:
+            edge = not self.cross and i in (0, len(self.pat.lines) - 1)      # loose cotton and folds darken the edge lines
+            if not edge and np.isfinite(heavy).all() and self.pat.line_ref[i].min() >= 4 and np.median(heavy) / deep > self.lim.heavy_ratio:
                 out.append(self._found("heavy_stitch", k, r, f"line {i + 1}", float(np.median(heavy)), t,
                                        [(x - 12, 0, x + 12, self.pi)]))
         if not self.cross:
+            # many lines flat at the same place: the cotton filling is missing there. One defect, not one for every line
+            flat = [m for m in out if m.kind in ("missing_stitch", "stitch_gap")]
+            near = self.flat is not None and abs(k - self.flat) <= 2
+            if len(flat) >= (2 if near else max(3, round(self.lim.flat_lines * len(self.pat.lines)))):
+                self.flat = k
+                L = self.pat.lines
+                return [self._found("no_filling", k, r, "full width", len(flat) / len(L), t, [(L[0], 0, L[-1], self.pi)])]
+            if near:
+                return []                                  # its border: single lines and wrinkles say nothing new
             for i, side in ((0, "left edge"), (len(self.pat.lines) - 1, "right edge")):
                 x = self.pat.lines[i]
                 lost = [m for m in out if m.place == f"line {i + 1}" and m.kind in ("missing_stitch", "stitch_gap")]
                 out = [m for m in out if m not in lost]    # no edge stitch to be seen is an open edge too
                 gone = float(np.nan_to_num(self.agree(1 - self.straight(s["full"], i)[:, None])[0]))
-                if lost or gone > 1 - self.lim.edge_line:
+                # a line that is only wavy is still a line: the edge is open when a second line leaves it into the cloth.
+                # The bend and the second line may lie in neighbouring sections
+                now = gone > 1 - self.lim.edge_line, self.splits(s["full"], i)
+                for seen, yes in zip(self.edge_signs[i != 0], now):
+                    if yes:
+                        seen.append(k)
+                bent, two = self.edge_signs[i != 0]
+                if lost or (now[0] and any(abs(j - k) <= 2 for j in two)) or (now[1] and any(abs(j - k) <= 2 for j in bent)):
                     out.append(self._found("open_edge", k, r, side, max([gone] + [m.strength for m in lost]), t, [(x - 18, 0, x + 18, self.pi)]))
         return out
+
+    def _line_pieces(self, full, i, z, a, b, n=8):
+        """How clearly a stitch groove is seen at every x of a..b, in n pieces along line i at height z (None = not seen)."""
+        h, sign = self.pi // n, -float(self.pat.sign[i])
+        q = full[z, M:M + n * h, a:b].reshape(n, h, b - a)
+        ok = np.where(np.isfinite(q).all((1, 2)))[0]
+        if len(ok) < n - 1:
+            return None, ok
+        p = cv2.GaussianBlur(q[ok].mean(1).astype(np.float32), (3, 1), 0)
+        c = np.pad(p, ((0, 0), (5, 5)), mode="edge") * sign
+        c = np.stack([c[:, j:j + p.shape[1]] for j in (0, 1, 2, 8, 9, 10)])
+        return np.clip(100 * (np.minimum(c[:3].mean(0), c[3:].mean(0)) - sign * p), 0, None), ok
+
+    def splits(self, full, i, near=9, far=34):
+        """True when a second line runs beside edge stitch i, on the cloth side: the edge has opened and the line has become two.
+        It is about as faint as a stitch; a much darker line is a fold of the cloth."""
+        L, left = self.pat.lines, i == 0
+        v = int(round(L[i])) - self.xa
+        far = min(far, int(abs(L[1] - L[0]) if left else abs(L[-1] - L[-2])) - 10)        # not as far as the next stitch line
+        if far <= near:
+            return True
+        a, b = max(v - far - 9, 0), min(v + far + 10, full.shape[2])
+        got = []
+        for z in range(ZONES):
+            d, ok = self._line_pieces(full, i, z, a, b)
+            if d is not None:
+                side = d[:, v - a + near:v - a + far + 1] if left else d[:, max(v - a - far, 0):v - a - near + 1]
+                got.append(np.sort(side.max(1))[-3])       # seen in three pieces
+        if len(got) < 3:
+            return False
+        return self.lim.edge_split < np.sort(got)[-3] < .4 * float(np.median(self.pat.line_ref[i]))
 
     def straight(self, full, i, n=8, reach=13):
         """Share of stitch line i that lies on one straight line, at every height. Where an edge is open the straight line is
         lost: the cotton covers it or it breaks into bent pieces. A thin, faint or shifted line is still a line."""
-        out, h = np.full(ZONES, np.nan, np.float32), self.pi // n
-        v, sign = int(round(self.pat.lines[i])) - self.xa, -float(self.pat.sign[i])
+        out = np.full(ZONES, np.nan, np.float32)
+        v = int(round(self.pat.lines[i])) - self.xa
         a, b = max(v - reach - 9, 0), min(v + reach + 10, full.shape[2])
         for z in range(ZONES):
-            q = full[z, M:M + n * h, a:b].reshape(n, h, b - a)
-            ok = np.where(np.isfinite(q).all((1, 2)))[0]
-            if len(ok) < n - 1:
+            d, ok = self._line_pieces(full, i, z, a, b, n)
+            if d is None:
                 continue
-            p = cv2.GaussianBlur(q[ok].mean(1).astype(np.float32), (3, 1), 0)
-            c = np.pad(p, ((0, 0), (5, 5)), mode="edge") * sign
-            c = np.stack([c[:, j:j + p.shape[1]] for j in (0, 1, 2, 8, 9, 10)])
-            d = np.clip(100 * (np.minimum(c[:3].mean(0), c[3:].mean(0)) - sign * p), 0, None)[:, max(v - a - reach, 0):v - a + reach + 1]
+            d = d[:, max(v - a - reach, 0):v - a + reach + 1]
             near = cv2.dilate(d, np.ones((1, 3), np.uint8))                       # one pixel to each side is allowed
             w, best = d.shape[1], 0.0
             for lean in range(-4, 5):
@@ -581,13 +635,36 @@ class Engine:
         # a dark stitch is normal; a spot on it must stand out from the rest of that stitch
         m = (a > np.where(near, self.lim.spot_dark_line + typical, self.lim.spot_dark)).astype(np.uint8)
         n, _, st, ce = cv2.connectedComponentsWithStats(m)
-        out = []
+        out, crease = [], []
         for i in range(1, n):
             x, y, w, h, _ = st[i]
             if M <= ce[i][1] < M + self.pi and w <= 60 and h <= 60:
                 rect = (self.xa + x - 6, y - M - 6, self.xa + x + w + 6, y - M + h + 6)
+                if self._crease(a, typical * near, (x, y, w, h)):
+                    crease.append((float(a[y:y + h, x:x + w].max()), rect))
+                    continue
                 out.append(self._found("black_spot", k, r, self.place(rect), float(a[y:y + h, x:x + w].max()), t, [rect]))
+        if crease and not self.cross:                      # a fold as dark as a black spot: one defect for the whole section
+            v, rect = max(crease)
+            out.append(self._found("fold", k, r, self.place(rect), v, t, [rect]))
         return out
+
+    def _crease(self, a, usual, box):
+        """True when the dark place is a piece of a long dark line (a fold or wrinkle). A spot is short and stands alone."""
+        x, y, w, h = box
+        peak = float((a - usual)[y:y + h, x:x + w].max())
+        m = (a - usual > .35 * peak).astype(np.uint8)
+        if self.cross:                                     # the cross stitches above and below are no part of it
+            m[:y][:M + 14] = 0
+            m[max(y + h, len(m) - M - 14):] = 0
+        _, lab = cv2.connectedComponents(m)
+        ids = np.unique(lab[y:y + h, x:x + w])
+        for i in ids[ids > 0]:
+            pts = cv2.findNonZero((lab == i).astype(np.uint8))
+            long, thin = sorted((v - 7 for v in cv2.minAreaRect(pts)[1]), reverse=True)   # every place was widened by 8
+            if long > 52 or (long > 20 and long > 2 * min(thin, max(w, h))):     # or fading out far around: wrinkles
+                return True
+        return False
 
     def _judge_colour(self, k, r, s, t):
         Z = []

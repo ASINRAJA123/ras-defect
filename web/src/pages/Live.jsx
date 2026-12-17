@@ -2,31 +2,61 @@ import { useEffect, useState } from 'react'
 import { api, clock, day, KIND, site, span, where } from '../api.js'
 import { Alarm, DefectDialog, useReview, useUnit } from '../ui.jsx'
 
-/** Asks for the next picture only after the last one arrived, so a slow phone never falls behind. */
+/** In the factory the pictures come through a WebSocket; the next one is sent only after this one is shown, so a slow phone
+ *  never falls behind. Online, or when the WebSocket does not work, single pictures are asked for. */
 function Picture({ ok }) {
   const [src, setSrc] = useState(null)
   useEffect(() => {
     let gone = false
-    let url
-    const next = async () => {
-      if (gone) return
+    let url, ws, timer
+    const show = (b) => {
+      const u = URL.createObjectURL(b)
+      setSrc(u)
+      if (url) URL.revokeObjectURL(url)
+      url = u
+    }
+    const single = async (left = 30) => {
       let wait = 1500
       const began = Date.now()
       if (!document.hidden) {
         try {
           const b = await api('/api/live.jpg', { blob: true })
           if (gone) return
-          const u = URL.createObjectURL(b)
-          setSrc(u)
-          if (url) URL.revokeObjectURL(url)
-          url = u
+          show(b)
           wait = site.online ? Math.max(100, 1000 - (Date.now() - began)) : 300
         } catch { /* the next try follows */ }
       }
-      setTimeout(next, wait)
+      if (gone) return
+      if (site.online || left > 0) timer = setTimeout(single, wait, left - 1)
+      else stream()
     }
-    next()
-    return () => { gone = true; if (url) URL.revokeObjectURL(url) }
+    let failed = 0
+    const stream = () => {
+      if (gone) return
+      if (document.hidden) { timer = setTimeout(stream, 1000); return }
+      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live.ws`)
+      ws.binaryType = 'blob'
+      ws.onmessage = (m) => {
+        failed = 0
+        show(m.data)
+        if (document.hidden) ws.close()
+        else ws.send('next')
+      }
+      ws.onclose = () => {
+        if (gone) return
+        failed += 1
+        if (failed > 2) single()
+        else timer = setTimeout(stream, 1500)
+      }
+    }
+    if (site.online) single()
+    else stream()
+    return () => {
+      gone = true
+      clearTimeout(timer)
+      if (ws) ws.close()
+      if (url) URL.revokeObjectURL(url)
+    }
   }, [])
   return (
     <div className={`screen ${ok ? '' : 'old'}`}>

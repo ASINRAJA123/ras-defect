@@ -6,14 +6,15 @@ DEFECTS = {
     "missing_stitch": ("Missing stitch", "red", "A stitch line is not there"),
     "stitch_gap": ("Stitch gap", "red", "A short piece of stitch is missing"),
     "extra_line": ("Extra / double stitch", "red", "A stitch line where the pattern has none"),
-    "cloth_join": ("Cloth join", "yellow", "A stitch over the full width where two cloths are joined"),
+    "cloth_join": ("Cloth join", "red", "A stitch over the full width where two cloths are joined"),
     "heavy_stitch": ("Heavy stitch", "yellow", "A stitch much darker or wider than normal"),
     "fold": ("Fold / V mark", "red", "A long, thin dark line of any shape. Soft shadows are left out"),
     "stain": ("Stain", "red", "A really dark area: dirt or oil. Soft shadows are left out"),
     "black_spot": ("Black spot", "red", "A small, very dark spot"),
     "colour_stain": ("Colour stain", "red", "Purple or any other colour on white cloth"),
     "wrinkle": ("Wrinkle / puffy cotton", "yellow", "A soft dark mark, often only loose cloth"),
-    "open_edge": ("Open edge", "yellow", "The edge stitch line is hidden, missing or broken into bent pieces. Cotton beside a straight edge line is no defect"),
+    "open_edge": ("Open edge", "yellow", "The edge stitch line is hidden, missing or has opened into two. A visible edge line is no defect, also when it is wavy or cotton lies beside it"),
+    "no_filling": ("No filling", "red", "Many stitch lines are flat at the same place: the cotton filling is missing"),
 }
 # sensitivity 1 (only strong defects) .. 5 (also weak ones): factor on the limit
 FACTOR = {1: 1.6, 2: 1.25, 3: 1.0, 4: .85, 5: .7}

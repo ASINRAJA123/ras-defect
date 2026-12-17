@@ -1,7 +1,9 @@
 """Everything that must survive a power cut: one SQLite file plus the picture folders."""
 import json
 import os
+import queue
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -81,8 +83,36 @@ def command(c, name, arg=None):
     c.execute("INSERT INTO commands(name, arg, ts) VALUES(?,?,?)", (name, json.dumps(arg), time.time()))
 
 
-def write(path, data):
-    """Replaces a file in one step, so a reader never sees half of it."""
+_to_disk = queue.SimpleQueue()
+
+
+def _keep_safe():
+    """Puts saved pictures on the disk at once. Without this Linux waits up to 30 s, and a power cut leaves empty files."""
+    while True:
+        p = _to_disk.get()
+        try:
+            for q in (p, p.parent) if os.name == "posix" else (p,):
+                f = os.open(q, os.O_RDONLY if os.name == "posix" else os.O_RDWR)
+                try:
+                    os.fsync(f)
+                finally:
+                    os.close(f)
+        except OSError:                                          # deleted in the meantime, or the disk does not allow it
+            pass
+
+
+def write(path, data, safe=False):
+    """Replaces a file in one step, so a reader never sees half of it. safe: also against a power cut, without waiting for it."""
+    if safe and not any(t.name == "to-disk" for t in threading.enumerate()):
+        threading.Thread(target=_keep_safe, name="to-disk", daemon=True).start()
+    if _put(path, data):
+        if safe:
+            _to_disk.put(path)
+        return True
+    return False
+
+
+def _put(path, data):
     tmp = path.with_suffix(".tmp")
     tmp.write_bytes(data)
     for _ in range(20):
