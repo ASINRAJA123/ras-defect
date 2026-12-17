@@ -1,0 +1,111 @@
+"""Follows the cloth: forward position Y, sideways position X and lean."""
+import cv2
+import numpy as np
+
+
+class Tracker:
+    """X keeps a score for every possible position, so a short bad moment cannot lock it onto a wrong one."""
+    BANDS = 12
+    PLAY = (-.02, -.01, 0., .01, .02)
+
+    def __init__(self, cam, pat, fps):
+        self.pat, self.fps = pat, fps
+        self.H, self.W = cam.H, cam.W
+        lo, hi = pat.swing
+        self.off = np.arange(np.floor(lo) - 4, np.ceil(hi) + 4.1, .5)
+        lean = cam.info.get("lean")                       # some cameras see the cloth lean while it swings
+        self.lean0 = np.interp(pat.lines[0] + self.off - 80, *lean) if lean else np.zeros(len(self.off))
+        self.Y = None
+        self.X = self.lean = self.fit = 0.0
+        self.now = 0.0                                    # fit of this picture alone; fit is smoothed
+        self.score = self.last_t = None
+        self.bad = self.relocks = 0
+        yb = (np.arange(self.BANDS) + .5) * self.H / self.BANDS - self.H / 2
+        inner = slice(1, -1) if pat.kind == "box" and len(pat.lines) > 3 else slice(None)
+        self.sign = pat.sign[inner].astype(np.float32)
+        x = self.off[:, None] + pat.lines[inner]
+        self.ixl = np.stack([np.stack([np.clip(np.round(x - (self.lean0[:, None] + p) * y), 0, self.W - 1) for y in yb])
+                             for p in self.PLAY]).astype(np.int32)
+
+    def lock(self, h, clean, t, feed):
+        """Uses only the cloth that is visible. Returns False when too little is visible."""
+        dt = 1 / self.fps if self.last_t is None else max(t - self.last_t, 1e-3)
+        a, b = int(self.pat.lines[0]) + 60, int(self.pat.lines[-1]) - 40
+        cols = np.where(clean[:, a:b].mean(0) > .95)[0] + a
+        if len(cols) < (b - a) * .19:
+            return False
+        self.last_t = t
+        if self.pat.kind == "vertical":
+            self.Y = float(self.H) if self.Y is None else self.Y + feed
+            use = clean
+        else:
+            self._forward(h, cols, dt)
+            p = (np.arange(self.H) - self.Y) % self.pat.period
+            use = ((p > 8) & (p < self.pat.period - 8))[:, None] & clean
+        self._side(h, use, dt)
+        return True
+
+    def _forward(self, h, cols, dt):
+        P = self.pat.period
+        n = int(round(P))
+        e = np.abs(np.convolve(np.median(h[:, cols], 1), [-.5, 1, -.5], "same"))
+        e[:2] = e[-2:] = 0
+        ph = np.minimum((np.arange(self.H) % P).astype(int), n - 1)
+        e = np.bincount(ph, e, n) / np.maximum(np.bincount(ph, minlength=n), 1)
+        e = np.convolve(e[np.r_[-1:n, 0]], [.5, 1, .5], "same")[1:-1]
+
+        def at(y):
+            return e[np.minimum(np.mod(y, P).astype(int), n - 1)]
+
+        if self.Y is None:
+            self.Y = float(e.argmax())
+            return
+        c = np.arange(-3, int(np.clip(np.ceil(28. * dt) + 2, 8, P - 4)) + 1)
+        s = at(round(self.Y) + c) - .01 * np.abs(c) * e.max()
+        self.Y = round(self.Y) + float(c[s.argmax()])
+        # lost the seam? move on to the next one; the cloth never runs backwards
+        self.bad = self.bad + 1 if at(np.array([self.Y]))[0] < .4 * e.max() else 0
+        if self.bad >= 4:
+            self.Y += (float(e.argmax()) - self.Y + 3) % P - 3
+            self.bad = 0
+            self.relocks += 1
+
+    def _side(self, h, use, dt):
+        n = self.H // self.BANDS
+        tot = np.zeros((len(self.PLAY), len(self.off)), np.float32)
+        for b in range(self.BANDS):
+            s = slice(b * n, b * n + n)
+            u = use[s]
+            c = u.sum(0)
+            if c.max() < 3:
+                continue
+            p = ((h[s] * u).sum(0) / np.maximum(c, n / 3)).astype(np.float32)
+            p = np.clip(cv2.GaussianBlur(p[None], (0, 0), 1)[0], -2, 2)
+            tot += (p[self.ixl[:, b]] * self.sign).sum(2) * (c.max() / n)
+        tot /= self.BANDS / 2
+        play = tot.argmax(0)
+        s = tot[play, np.arange(len(play))]
+        if self.score is None:
+            self.score = s
+        else:
+            r = int(np.clip(round(60 * dt), 6, 40))
+            best = np.full(len(s), -1e9)
+            for d in range(-r, r + 1):
+                q = np.full(len(s), -1e9)
+                if abs(d) >= len(s):
+                    continue
+                if d >= 0:
+                    q[d:] = self.score[:len(s) - d]
+                else:
+                    q[:d] = self.score[-d:]
+                best = np.maximum(best, q - .02 * abs(d))
+            self.score = .97 * (best - best.max()) + s      # old evidence slowly fades
+        i = int(self.score.argmax())
+        self.now = float(s[i])
+        self.fit = .95 * self.fit + .05 * float(s[i]) if self.fit else float(s[i])
+        self.X = float(self.off[i])
+        self.lean = float(self.lean0[i] + self.PLAY[play[i]])
+
+    def shape(self):
+        """Matrix: upright cloth picture -> straightened camera picture."""
+        return np.float32([[1, -self.lean, self.X + self.lean * self.H / 2], [0, 1, 0]])

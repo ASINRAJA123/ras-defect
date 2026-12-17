@@ -1,0 +1,9 @@
+data/
+node_modules/
+__pycache__/
+.venv/
+*.mp4
+*.mkv
+*.db
+*.db-*
+*.log
