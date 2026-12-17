@@ -1,0 +1,375 @@
+{
+ "jobs": [
+  {
+   "id": 1,
+   "pattern": "Box 9",
+   "kind": "box",
+   "started": "2026-12-15 18:03:53.000",
+   "ended": "2026-12-15 18:30:28.400",
+   "rows": 197,
+   "not_checked": 4,
+   "matched": "2026-12-15 18:04:13.000",
+   "how": "chosen"
+  },
+  {
+   "id": 2,
+   "pattern": "Vertical 6",
+   "kind": "vertical",
+   "started": "2026-12-16 14:54:46.000",
+   "ended": "2026-12-16 15:33:17.400",
+   "rows": 530,
+   "not_checked": 5,
+   "matched": "2026-12-16 14:55:06.000",
+   "how": "chosen"
+  }
+ ],
+ "periods": [
+  {
+   "state": "RUNNING",
+   "started": "2026-12-15 18:03:53.000",
+   "ended": "2026-12-15 18:20:51.000"
+  },
+  {
+   "state": "STOPPED",
+   "started": "2026-12-15 18:20:51.000",
+   "ended": "2026-12-15 18:23:18.200"
+  },
+  {
+   "state": "RUNNING",
+   "started": "2026-12-15 18:23:18.200",
+   "ended": "2026-12-15 18:30:28.400"
+  },
+  {
+   "state": "RUNNING",
+   "started": "2026-12-16 14:54:46.000",
+   "ended": "2026-12-16 14:57:18.200"
+  },
+  {
+   "state": "STOPPED",
+   "started": "2026-12-16 14:57:18.200",
+   "ended": "2026-12-16 15:02:07.800"
+  },
+  {
+   "state": "RUNNING",
+   "started": "2026-12-16 15:02:07.800",
+   "ended": "2026-12-16 15:04:33.200"
+  },
+  {
+   "state": "STOPPED",
+   "started": "2026-12-16 15:04:33.200",
+   "ended": "2026-12-16 15:06:24.200"
+  },
+  {
+   "state": "RUNNING",
+   "started": "2026-12-16 15:06:24.200",
+   "ended": "2026-12-16 15:33:17.400"
+  }
+ ],
+ "defects": [
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "stitch_gap",
+   "alarm": "red",
+   "ts": "2026-12-15 18:03:53.000",
+   "row": 2,
+   "row_end": 2,
+   "place": "box 6",
+   "strength": 0.8298263847827911,
+   "folder": "2026-12-15/r0000001_stitch_gap",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:04:11.800",
+   "row": 5,
+   "row_end": 5,
+   "place": "box 1",
+   "strength": 0.9888633927330375,
+   "folder": "2026-12-15/r0000002_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "fold",
+   "alarm": "red",
+   "ts": "2026-12-15 18:16:51.800",
+   "row": 105,
+   "row_end": 107,
+   "place": "box 1-9",
+   "strength": 6.415524959564209,
+   "folder": "2026-12-15/r0000003_fold",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:20:03.200",
+   "row": 132,
+   "row_end": 132,
+   "place": "box 2",
+   "strength": 0.9794816076755524,
+   "folder": "2026-12-15/r0000004_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:20:18.400",
+   "row": 134,
+   "row_end": 134,
+   "place": "box 2",
+   "strength": 0.9876325633376837,
+   "folder": "2026-12-15/r0000005_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:20:25.600",
+   "row": 135,
+   "row_end": 135,
+   "place": "box 2",
+   "strength": 0.983180345967412,
+   "folder": "2026-12-15/r0000006_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:20:33.200",
+   "row": 136,
+   "row_end": 136,
+   "place": "box 2",
+   "strength": 0.9817646630108356,
+   "folder": "2026-12-15/r0000007_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:20:40.200",
+   "row": 137,
+   "row_end": 137,
+   "place": "box 2",
+   "strength": 0.9814264085143805,
+   "folder": "2026-12-15/r0000008_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:20:47.800",
+   "row": 138,
+   "row_end": 138,
+   "place": "box 2",
+   "strength": 0.9787934459745884,
+   "folder": "2026-12-15/r0000009_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:23:24.600",
+   "row": 139,
+   "row_end": 139,
+   "place": "box 2",
+   "strength": 0.9767008107155561,
+   "folder": "2026-12-15/r0000010_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:23:32.200",
+   "row": 140,
+   "row_end": 140,
+   "place": "box 2",
+   "strength": 0.9770691096782684,
+   "folder": "2026-12-15/r0000011_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:23:39.600",
+   "row": 141,
+   "row_end": 141,
+   "place": "box 2",
+   "strength": 0.9792016595602036,
+   "folder": "2026-12-15/r0000012_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:23:47.200",
+   "row": 142,
+   "row_end": 142,
+   "place": "box 2",
+   "strength": 0.9614714123308659,
+   "folder": "2026-12-15/r0000013_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:23:54.200",
+   "row": 143,
+   "row_end": 143,
+   "place": "box 2",
+   "strength": 0.9582003243267536,
+   "folder": "2026-12-15/r0000014_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:24:02.000",
+   "row": 144,
+   "row_end": 144,
+   "place": "box 2",
+   "strength": 0.9727851003408432,
+   "folder": "2026-12-15/r0000015_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "missing_stitch",
+   "alarm": "red",
+   "ts": "2026-12-15 18:24:09.400",
+   "row": 145,
+   "row_end": 145,
+   "place": "box 2",
+   "strength": 0.974826255813241,
+   "folder": "2026-12-15/r0000016_missing_stitch",
+   "review": ""
+  },
+  {
+   "job_id": 1,
+   "pattern": "Box 9",
+   "kind": "cloth_join",
+   "alarm": "yellow",
+   "ts": "2026-12-15 18:28:02.600",
+   "row": 176,
+   "row_end": 176,
+   "place": "full width",
+   "strength": 0.9791377186775208,
+   "folder": "2026-12-15/r0000017_cloth_join",
+   "review": ""
+  },
+  {
+   "job_id": 2,
+   "pattern": "Vertical 6",
+   "kind": "open_edge",
+   "alarm": "yellow",
+   "ts": "2026-12-16 15:08:19.200",
+   "row": 117,
+   "row_end": 118,
+   "place": "left edge",
+   "strength": 0.42000675201416016,
+   "folder": "2026-12-16/r0000018_open_edge",
+   "review": ""
+  },
+  {
+   "job_id": 2,
+   "pattern": "Vertical 6",
+   "kind": "open_edge",
+   "alarm": "yellow",
+   "ts": "2026-12-16 15:09:54.400",
+   "row": 143,
+   "row_end": 144,
+   "place": "left edge",
+   "strength": 0.12647652626037598,
+   "folder": "2026-12-16/r0000019_open_edge",
+   "review": ""
+  },
+  {
+   "job_id": 2,
+   "pattern": "Vertical 6",
+   "kind": "open_edge",
+   "alarm": "yellow",
+   "ts": "2026-12-16 15:10:27.000",
+   "row": 152,
+   "row_end": 153,
+   "place": "left edge",
+   "strength": 0.21435898542404175,
+   "folder": "2026-12-16/r0000020_open_edge",
+   "review": ""
+  },
+  {
+   "job_id": 2,
+   "pattern": "Vertical 6",
+   "kind": "black_spot",
+   "alarm": "red",
+   "ts": "2026-12-16 15:22:53.800",
+   "row": 357,
+   "row_end": 357,
+   "place": "part 1",
+   "strength": 57.0467529296875,
+   "folder": "2026-12-16/r0000021_black_spot",
+   "review": ""
+  }
+ ],
+ "events": [
+  {
+   "ts": "2026-12-15 18:03:53.000",
+   "level": "info",
+   "text": "Checking with pattern 'Box 9'"
+  },
+  {
+   "ts": "2026-12-15 18:03:53.000",
+   "level": "info",
+   "text": "Camera connected"
+  },
+  {
+   "ts": "2026-12-15 18:04:13.000",
+   "level": "info",
+   "text": "Pattern 'Box 9' matched, inspection is active"
+  },
+  {
+   "ts": "2026-12-16 14:54:46.000",
+   "level": "info",
+   "text": "Checking with pattern 'Vertical 6'"
+  },
+  {
+   "ts": "2026-12-16 14:54:46.000",
+   "level": "info",
+   "text": "Camera connected"
+  },
+  {
+   "ts": "2026-12-16 14:55:06.000",
+   "level": "info",
+   "text": "Pattern 'Vertical 6' matched, inspection is active"
+  }
+ ]
+}

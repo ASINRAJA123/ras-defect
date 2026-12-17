@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-from . import db
+from . import db, recorded
 
 HANG = 60                   # seconds without a sign of life before the inspection is started again
 
@@ -46,6 +46,7 @@ def first_start(c):
 def main():
     c = db.connect()
     first_start(c)
+    recorded.add(c)
     parts = [Part("creozen.inspector", sys.argv[1:]), Part("creozen.server")]
     status = db.RUN / "status.json"
     quit = []

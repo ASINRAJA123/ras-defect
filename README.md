@@ -16,6 +16,13 @@ After that the unit starts by itself when it gets power, with the last pattern.
 
 **Update later:** in the folder, run `git pull && sudo bash install_pi.sh`. Results, patterns, settings and PIN stay.
 
+## Two recorded days are included
+
+The results of two checked recordings come with the program: Box 9 of 15 December 2026 and Vertical 6 of 16 December 2026 (results and pictures, no videos).
+To see them, open **Daily log** and press the button of the day, or choose the date. New live days appear next to them.
+A unit that is already installed gets them with the next update; its own results stay.
+To leave them out, delete the folder `recorded_days` before the installation.
+
 ## Try it on a PC (Windows, Linux)
 
 Needs Python 3.11 or newer and ffmpeg. Then:
