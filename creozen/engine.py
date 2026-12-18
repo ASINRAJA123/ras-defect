@@ -16,6 +16,7 @@ ZONES = 4
 ROWS_KEPT = 8       # rows of unrolled cloth in which a long mark is put together
 EDGE_NEAR = 60         # px from the usual edge of the cloth: so near, the outermost stitch line is the edge stitch
 M = 12              # extra pixels kept above and below each row
+EDGE_COTTON = 30       # px inside the outer lines of a box pattern where loose cotton is not judged as a spot or wrinkle
 EDGE_KEEP = 44         # px of cloth kept beyond the outer stitch lines of a box pattern
 DARK = 85           # cloth is always brighter; darker = person or object
 
@@ -138,9 +139,12 @@ class Engine:
                 or (pat.normal is not None and pat.normal.shape != (ZONES, self.hp // 2, w2))
                 or (not learning and ((self.cross and pat.seam_ref is None) or (self.along and pat.line_ref is None)))):
             raise ValueError("the pattern file does not fit this camera position")
+        # beside the outer lines: loose cotton bulges there and is no defect. Box cloth: also the cotton strip just inside them
+        skip = EDGE_COTTON if pat.kind == "box" else 12
         self.outside = np.zeros(w2, bool)
-        self.outside[:int((L[0] - self.xa) / 2) + 6] = True
-        self.outside[int((L[-1] - self.xa) / 2) - 5:] = True
+        self.outside[:int((L[0] - self.xa) / 2) + skip // 2] = True
+        self.outside[int((L[-1] - self.xa) / 2) - skip // 2 + 1:] = True
+        self.skip = skip
 
     def number(self, k):
         return self.number0 + k - self.first_row + 1
@@ -648,8 +652,8 @@ class Engine:
             d[np.isnan(f)] = np.nan
             Z.append(d)
         a = np.nan_to_num(self.agree(np.array(Z)))
-        a[:, :self.x0 - self.xa + 12] = 0
-        a[:, self.x0 + self.wc - self.xa - 11:] = 0
+        a[:, :self.x0 - self.xa + self.skip] = 0
+        a[:, self.x0 + self.wc - self.xa - self.skip + 1:] = 0
         near = np.zeros(a.shape, bool)
         n = (a > 0).sum(0)                                 # the usual darkness of every column = of the stitch in it
         typical = np.where(n > 0, np.take_along_axis(np.sort(np.where(a > 0, a, 1e3), 0), np.maximum(n - 1, 0)[None] // 2, 0)[0], 0)

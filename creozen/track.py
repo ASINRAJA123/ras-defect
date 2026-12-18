@@ -12,7 +12,8 @@ class Tracker:
         self.pat, self.fps = pat, fps
         self.H, self.W = cam.H, cam.W
         lo, hi = pat.swing
-        self.off = np.arange(np.floor(lo) - 4, np.ceil(hi) + 4.1, .5)
+        far = pat.period if pat.kind == "box" else 0         # box: a far swing gets its own place instead of a look-alike one box over
+        self.off = np.arange(np.floor(lo) - 4 - far, np.ceil(hi) + 4.1 + far, .5)
         lean = cam.info.get("lean")                       # some cameras see the cloth lean while it swings
         lean = lean if pat.kind != "vertical" else None   # measured on swinging box cloth; vertical cloth does not swing
         self.lean0 = np.interp(pat.lines[0] + self.off - 80, *lean) if lean else np.zeros(len(self.off))
@@ -45,9 +46,7 @@ class Tracker:
             self._forward(h, cols, dt)
             p = (np.arange(self.H) - self.Y) % self.pat.period
             use = ((p > 8) & (p < self.pat.period - 8))[:, None] & clean
-        self._side(h, use, dt)
-        if self.pat.kind == "box":
-            self._ends(clean)
+        self._side(h, use, dt, clean if self.pat.kind == "box" else None)
         return True
 
     slip = 0                                              # whole boxes between the matched grid and the real cloth
@@ -98,7 +97,16 @@ class Tracker:
             self.bad = 0
             self.relocks += 1
 
-    def _side(self, h, use, dt):
+    def _edge_cost(self, clean):
+        """For every possible place: 0 when the outer stitch lines lie on the cloth, close to its edges; up to 4 when not.
+        A uniform grid fits one box over just as well; the cloth edges do not."""
+        P, L = self.pat.period, self.pat.lines
+        f = np.r_[np.zeros(200), clean[self.H // 4:3 * self.H // 4].mean(0), np.zeros(200)]
+        at = lambda x: f[np.clip(np.round(x).astype(int) + 200, 0, len(f) - 1)]
+        a, b = L[0] + self.off, L[-1] + self.off
+        return (1 - at(a + 10)) + (1 - at(b - 10)) + at(a - .75 * P) + at(b + .75 * P)
+
+    def _side(self, h, use, dt, clean=None):
         n = self.H // self.BANDS
         tot = np.zeros((len(self.PLAY), len(self.off)), np.float32)
         for b in range(self.BANDS):
@@ -113,6 +121,8 @@ class Tracker:
         tot /= self.BANDS / 2
         play = tot.argmax(0)
         s = tot[play, np.arange(len(play))]
+        if clean is not None:
+            s = s - .25 * max(float(s.max()), 1.0) * self._edge_cost(clean)
         if self.score is None:
             self.score = s
         else:
