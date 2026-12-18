@@ -4,20 +4,21 @@ import { Dialog, useUnit } from '../ui.jsx'
 
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
-/** Start and stop a recording of the camera. Nothing else. */
+/** Start and stop a recording of the camera. It records only while the machine runs. */
 function Recorder() {
-  const { data, reload } = useApi('/api/recordings', 3000)
+  const { data, reload } = useApi('/api/recordings', 2000)
   const { run } = useUnit()
-  const [now, setNow] = useState(Date.now() / 1000)
+  const [tick, setTick] = useState(0)
   const A = data?.active
-  useEffect(() => { if (!A) return; const t = setInterval(() => setNow(Date.now() / 1000), 1000); return () => clearInterval(t) }, [A])
-  const start = async () => { await run(() => api('/api/recordings/start', { json: { name: 'recording' } }), 'Recording started'); reload() }
+  useEffect(() => { setTick(0); if (!A || A.paused) return; const t = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(t) }, [A?.seconds, A?.paused])
+  const start = async () => { await run(() => api('/api/recordings/start', { method: 'POST' }), 'Recording started'); reload() }
   const stop = async () => { await run(() => api('/api/recordings/stop', { method: 'POST' }), 'Recording saved'); reload() }
   return (
     <section className="panel learn">
       <div className="row wrap">
-        {A ? <><span className="rec grow">● Recording {mmss(now - A.started)}</span><button className="main" onClick={stop}>■ Stop recording</button></>
-          : <button className="main" onClick={start}>● Start recording</button>}
+        {!A ? <button className="main" onClick={start}>● Start recording</button>
+          : <><span className={`grow ${A.paused ? 'soft' : 'rec'}`}>{A.paused ? `⏸ Paused, machine stopped. Recorded ${mmss(A.seconds)}. Goes on when the machine runs.` : `● Recording ${mmss(A.seconds + tick)}`}</span>
+            <button className="main" onClick={stop}>■ Stop recording</button></>}
       </div>
     </section>
   )

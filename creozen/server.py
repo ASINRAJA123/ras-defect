@@ -473,25 +473,66 @@ async def upload_video(req):
     return web.json_response({"ok": True})
 
 
-# ---------------------------------------------------------------- recordings of new cloth, to make a pattern from later
+# ---------------------------------------------------------------- recordings of the camera, started and stopped on the page
 RECS = db.DATA / "recordings"
-REC_MAX = 15 * 60                                          # seconds; a forgotten recording stops by itself
+REC_MAX = 30 * 60                                          # seconds of running cloth; then it stops by itself
 
 
 def rec_list():
     RECS.mkdir(parents=True, exist_ok=True)
-    out = []
-    for f in sorted(RECS.glob("*.mkv"), reverse=True):
-        st = f.stat()
-        out.append({"file": f.name, "name": f.stem.split("_", 2)[-1], "size": st.st_size, "time": st.st_mtime})
-    return out
+    return [{"file": f.name, "name": f.stem.split("_", 1)[-1], "size": f.stat().st_size, "time": f.stat().st_mtime}
+            for f in sorted(RECS.glob("*.mkv"), reverse=True)]
+
+
+def rec_view(r):
+    if r is None:
+        return None
+    got = r["done"] + (time.time() - r["since"] if r["proc"] else 0)
+    return {"name": r["name"], "started": r["started"], "seconds": got, "paused": r["proc"] is None, "max": REC_MAX}
 
 
 @routes.get("/api/recordings")
 async def recordings(req):
-    r = req.app["state"].get("rec")
-    now = None if r is None else {"name": r["name"], "started": r["started"], "max": REC_MAX}
-    return web.json_response({"active": now, "files": rec_list()})
+    return web.json_response({"active": rec_view(req.app["state"].get("rec")), "files": rec_list()})
+
+
+async def rec_piece_stop(r):
+    p = r["proc"]
+    if p is None:
+        return
+    r["proc"] = None
+    r["done"] += time.time() - r["since"]
+    try:
+        p.stdin.write(b"q")                                 # ffmpeg closes the file properly
+        await p.stdin.drain()
+        await asyncio.wait_for(p.wait(), 10)
+    except Exception:
+        p.kill()
+
+
+async def rec_loop(app):
+    """Records only while the machine runs: pauses when it stops, goes on when it runs again, until Stop is pressed."""
+    st = app["state"]
+    while st.get("rec"):
+        r = st["rec"]
+        s = read_json(db.RUN / "status.json") or {}
+        running = s.get("state") == "RUNNING" and time.time() - s.get("time", 0) < 15
+        if r["proc"] is not None and r["proc"].returncode is not None:      # the camera dropped: a new piece follows
+            r["done"] += time.time() - r["since"]
+            r["proc"] = None
+        if running and r["proc"] is None and r["done"] < REC_MAX:
+            piece = r["dir"] / f"{len(r['pieces']):03d}.mkv"
+            r["pieces"].append(piece)
+            r["proc"] = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", r["url"], "-t", str(int(REC_MAX - r["done"]) + 1),
+                "-an", "-c:v", "copy", "-y", str(piece), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            r["since"] = time.time()
+        elif (not running or r["done"] + time.time() - r["since"] >= REC_MAX) and r["proc"] is not None:
+            await rec_piece_stop(r)
+        if r["done"] >= REC_MAX and r["proc"] is None:
+            await rec_end(st)
+            break
+        await asyncio.sleep(1)
 
 
 @routes.post("/api/recordings/start")
@@ -504,37 +545,35 @@ async def rec_start(req):
         return bad("The camera address is not set")
     if shutil.disk_usage(db.DATA).free < 3e9:
         return bad("Not enough free disk space")
-    name = good_name((await body(req)).get("name"))
     RECS.mkdir(parents=True, exist_ok=True)
-    f = RECS / f"{time.strftime('%Y%m%d-%H%M%S')}_{re.sub(r'[^A-Za-z0-9 ._-]', '', name).strip().replace(' ', '-') or 'cloth'}.mkv"
-    # only a copy of the camera stream: no decoding, so the inspection is not slowed down
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url, "-t", str(REC_MAX),
-        "-an", "-c:v", "copy", "-y", str(f), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-    st["rec"] = {"name": name, "started": time.time(), "proc": proc, "file": f}
-
-    async def wait():
-        await proc.wait()
-        if st.get("rec") and st["rec"]["proc"] is proc:
-            st["rec"] = None
-        if f.exists() and f.stat().st_size < 100_000:      # nothing came from the camera
-            f.unlink(missing_ok=True)
-    st["rec_task"] = asyncio.create_task(wait())
-    return web.json_response({"ok": True, "file": f.name})
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    d = RECS / f".{stamp}"
+    d.mkdir()
+    st["rec"] = {"name": "recording", "started": time.time(), "url": url, "dir": d, "pieces": [], "proc": None, "since": 0.0, "done": 0.0,
+                 "file": RECS / f"{stamp}_recording.mkv"}
+    st["rec_task"] = asyncio.create_task(rec_loop(req.app))
+    return web.json_response({"ok": True})
 
 
 async def rec_end(st):
+    """Stops and puts the pieces together into one video."""
     r = st.get("rec")
     if not r:
         return
-    p = r["proc"]
-    try:
-        p.stdin.write(b"q")                                 # ffmpeg closes the file properly
-        await p.stdin.drain()
-        await asyncio.wait_for(p.wait(), 10)
-    except Exception:
-        p.kill()
     st["rec"] = None
+    await rec_piece_stop(r)
+    pieces = [p for p in r["pieces"] if p.exists() and p.stat().st_size > 100_000]
+    try:
+        if len(pieces) == 1:
+            pieces[0].replace(r["file"])
+        elif pieces:
+            lst = r["dir"] / "list.txt"
+            lst.write_text("".join(f"file '{p.name}'\n" for p in pieces))
+            p = await asyncio.create_subprocess_exec("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
+                                                     "-c", "copy", "-y", str(r["file"]), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            await p.wait()
+    finally:
+        shutil.rmtree(r["dir"], ignore_errors=True)
 
 
 @routes.post("/api/recordings/stop")
@@ -560,11 +599,7 @@ async def rec_download(req):
 
 @routes.delete(r"/api/recordings/{file}")
 async def rec_delete(req):
-    r = req.app["state"].get("rec")
-    f = rec_file(req)
-    if r and r["file"] == f:
-        return bad("Stop the recording first")
-    f.unlink()
+    rec_file(req).unlink()
     return web.json_response({"ok": True})
 
 
