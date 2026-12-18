@@ -2,61 +2,23 @@ import { useEffect, useRef, useState } from 'react'
 import { api, day, KIND, site, useApi } from '../api.js'
 import { Dialog, useUnit } from '../ui.jsx'
 
-const mb = (n) => `${Math.round(n / 1e6)} MB`
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
-/** Record new cloth now, make a pattern from the video later. */
+/** Start and stop a recording of the camera. Nothing else. */
 function Recorder() {
   const { data, reload } = useApi('/api/recordings', 3000)
-  const { run, confirm } = useUnit()
-  const [ask, setAsk] = useState(false)
-  const [name, setName] = useState('')
+  const { run } = useUnit()
   const [now, setNow] = useState(Date.now() / 1000)
   const A = data?.active
   useEffect(() => { if (!A) return; const t = setInterval(() => setNow(Date.now() / 1000), 1000); return () => clearInterval(t) }, [A])
-  const start = async (e) => {
-    e.preventDefault()
-    if (await run(() => api('/api/recordings/start', { json: { name } }), 'Recording started')) { setAsk(false); setName(''); reload() }
-  }
+  const start = async () => { await run(() => api('/api/recordings/start', { json: { name: 'recording' } }), 'Recording started'); reload() }
   const stop = async () => { await run(() => api('/api/recordings/stop', { method: 'POST' }), 'Recording saved'); reload() }
-  const remove = async (f) => {
-    if (!(await confirm('Delete recording', `“${f.name}” will be deleted.`, 'Delete'))) return
-    await run(() => api(`/api/recordings/${encodeURIComponent(f.file)}`, { method: 'DELETE' }), 'Recording deleted')
-    reload()
-  }
   return (
     <section className="panel learn">
-      <header>
-        <h2>Record new cloth</h2>
-        {A ? <span className="rec">● Recording “{A.name}” {mmss(now - A.started)} / {mmss(A.max)}</span> : null}
-      </header>
-      <p className="soft">When a new pattern comes, record 3 to 10 minutes of running cloth. It is saved here and made into a pattern later. Checking goes on as usual.</p>
       <div className="row wrap">
-        {A ? <button className="main" onClick={stop}>■ Stop and save</button>
-          : ask ? (
-            <form className="row wrap" onSubmit={start}>
-              <input value={name} maxLength={60} required placeholder="Name of the cloth, e.g. Box 12" onChange={(e) => setName(e.target.value)} />
-              <button type="button" onClick={() => setAsk(false)}>Cancel</button>
-              <button className="main" disabled={!name.trim()}>● Start recording</button>
-            </form>)
-            : <button className="main" onClick={() => setAsk(true)}>● Record new cloth</button>}
+        {A ? <><span className="rec grow">● Recording {mmss(now - A.started)}</span><button className="main" onClick={stop}>■ Stop recording</button></>
+          : <button className="main" onClick={start}>● Start recording</button>}
       </div>
-      {!!data?.files?.length && (
-        <table className="recs">
-          <tbody>
-            {data.files.map((f) => (
-              <tr key={f.file}>
-                <td><strong>{f.name}</strong></td>
-                <td className="soft">{day(f.time)} {new Date(f.time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-                <td className="soft">{mb(f.size)}</td>
-                <td className="soft">Waiting to be made into a pattern</td>
-                <td className="row end">
-                  {!site.online && <a className="button" href={`/api/recordings/${encodeURIComponent(f.file)}/download`}>Download</a>}
-                  {!(A && f.file.endsWith(`${A.name}.mkv`)) && <button onClick={() => remove(f)}>Delete</button>}
-                </td>
-              </tr>))}
-          </tbody>
-        </table>)}
     </section>
   )
 }
@@ -125,7 +87,6 @@ export default function Patterns({ status: s }) {
         <div className="row wrap">
           {!site.online && <><button onClick={() => setDialog({ kind: 'file' })}>Upload pattern file</button>
           <button onClick={() => setDialog({ kind: 'video' })}>Learn from a video</button></>}
-          <button className="main" disabled={!!L} onClick={() => setDialog({ kind: 'learn' })}>Learn new pattern</button>
         </div>
       </div>
 
