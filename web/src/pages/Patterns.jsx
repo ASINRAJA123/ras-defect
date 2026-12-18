@@ -51,7 +51,7 @@ function Recorder() {
                 <td className="soft">{mb(f.size)}</td>
                 <td className="soft">Waiting to be made into a pattern</td>
                 <td className="row end">
-                  <a className="button" href={`/api/recordings/${encodeURIComponent(f.file)}/download`}>Download</a>
+                  {!site.online && <a className="button" href={`/api/recordings/${encodeURIComponent(f.file)}/download`}>Download</a>}
                   {!(A && f.file.endsWith(`${A.name}.mkv`)) && <button onClick={() => remove(f)}>Delete</button>}
                 </td>
               </tr>))}
@@ -156,7 +156,7 @@ export default function Patterns({ status: s }) {
         </section>
       )}
 
-      {!site.online && <Recorder />}
+      <Recorder />
 
       {data && !data.length && <p className="empty">No patterns yet. Start the machine and press “Learn new pattern”.</p>}
       <div className="cards patterns">

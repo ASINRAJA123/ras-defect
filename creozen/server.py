@@ -84,7 +84,7 @@ async def guard(req, handler):
         origin = req.headers.get("Origin")
         if origin and origin.split("://", 1)[-1] != req.host:
             return bad("not allowed from another page", 403)
-        free = p in ("/api/login", "/api/logout", "/api/button") or report.NOTES.fullmatch(p)
+        free = p in ("/api/login", "/api/logout", "/api/button", "/api/recordings/start", "/api/recordings/stop") or report.NOTES.fullmatch(p)
         if not free and not logged_in(req):
             return bad("Please enter the PIN first", 401)
     elif p == "/api/settings" and not logged_in(req):

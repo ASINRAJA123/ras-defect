@@ -164,6 +164,9 @@ class Cloud:
             code, s = local("GET", "/api/status")
             if code == 200:
                 self.state("status", s, always=True)
+            code, d = local("GET", "/api/recordings")             # small; the record button online follows it closely
+            if code == 200:
+                self.state("recordings", d)
             self.rows()
             if now - slow > 15:
                 slow = now

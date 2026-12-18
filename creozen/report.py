@@ -10,7 +10,8 @@ from .settings import DEFECTS
 
 # what may be ordered from the online page; everything else works only at the unit
 ORDERS = [re.compile(x) for x in (r"POST /api/patterns/\d+/(use|rename)", r"DELETE /api/patterns/\d+", r"POST /api/learn", r"POST /api/learn/(accept|cancel)",
-                                  r"PUT /api/settings", r"POST /api/settings/reset", r"POST /api/system/restart", r"POST /api/defects/\d+/review", r"POST /api/(defects|periods|events)/\d+/remark")]
+                                  r"PUT /api/settings", r"POST /api/settings/reset", r"POST /api/system/restart", r"POST /api/defects/\d+/review", r"POST /api/(defects|periods|events)/\d+/remark",
+                                  r"POST /api/recordings/(start|stop)", r"DELETE /api/recordings/[A-Za-z0-9._-]+\.mkv")]
 # notes of the people at the machine: without the PIN, and from the online page also while the unit is off
 NOTES = re.compile(r"/api/(defects)/(\d+)/(review)|/api/(defects|periods|events)/(\d+)/(remark)")
 

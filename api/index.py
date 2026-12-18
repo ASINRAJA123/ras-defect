@@ -211,7 +211,7 @@ def answer(method, path, q, data, cookie):
         if not d:
             raise Answer(404, {"error": "no picture"})
         raise Answer(200, bytes(d[r[2]]), "image/jpeg", **{"Cache-Control": "private, max-age=86400"})
-    if path in ("/api/patterns", "/api/settings", "/api/system"):
+    if path in ("/api/patterns", "/api/settings", "/api/system", "/api/recordings"):
         d, _ = state(path[5:])
         raise Answer(200, d) if d is not None else Answer(503, {"error": "The unit did not send this yet"})
     if path == "/api/day":
