@@ -14,7 +14,9 @@ from .track import Tracker
 
 ZONES = 4
 ROWS_KEPT = 8       # rows of unrolled cloth in which a long mark is put together
+EDGE_NEAR = 60         # px from the usual edge of the cloth: so near, the outermost stitch line is the edge stitch
 M = 12              # extra pixels kept above and below each row
+EDGE_KEEP = 44         # px of cloth kept beyond the outer stitch lines of a box pattern
 DARK = 85           # cloth is always brighter; darker = person or object
 
 
@@ -94,9 +96,15 @@ class Engine:
         self.P, self.pi = pat.period, int(round(pat.period))
         self.hp = self.pi + 2 * M
         self.x0, self.wc = int(round(L[0])), int(round(L[-1])) - int(round(L[0]))
-        self.xa = max(0, self.x0 - 18) // 2 * 2
-        self.xb = min(self.W, int(round(L[-1])) + 18)
-        self.xb -= (self.xb - self.xa) % 2
+        def strip(m):                                      # cloth kept beside the outer lines
+            xa = max(0, self.x0 - m) // 2 * 2
+            xb = min(self.W, int(round(L[-1])) + m)
+            return xa, xb - (xb - xa) % 2
+        self.xa, self.xb = strip(EDGE_KEEP if pat.kind == "box" else 18)   # box: room to see the closing stitch at both ends
+        old = strip(18)
+        if pat.normal is not None and (self.xa, self.xb) != old and pat.normal.shape[2] == (old[1] - old[0]) // 2:
+            l, r = (old[0] - self.xa) // 2, (self.xb - old[1]) // 2      # patterns made with the narrow strip: nothing known there
+            pat.normal = np.pad(pat.normal, ((0, 0), (0, 0), (l, r)), constant_values=np.nan)
         self.cross, self.along = pat.kind != "vertical", pat.kind != "horizontal"
         edges = [int(round(v)) - self.x0 for v in L]
         if not self.along:                                 # no real columns: report the place in ten parts
@@ -113,6 +121,9 @@ class Engine:
         self.flagged = 0
         self.cloth_map = {}                                # row -> [darkness, picture, time], the last rows
         self.flat = None                                   # last section where most stitch lines were flat
+        # the first and last line are edge stitches only where the edge of the cloth usually lies; else they are lines like the others
+        usual = zip((0, len(self.pat.lines) - 1), cam.info["cotton"], ("left edge", "right edge"))
+        self.edge_lines = {} if self.cross else {i: side for i, at, side in usual if abs(float(self.pat.lines[i]) - at) <= EDGE_NEAR}
         self.edge_signs = [(deque(maxlen=5), deque(maxlen=5)) for _ in range(2)]     # sections with a bent / second edge line
         self.missed, self.joins = {}, deque(maxlen=4)      # rows with a missing stitch / a join
         self.number0 = 0                                   # rows counted before a camera cut
@@ -504,12 +515,12 @@ class Engine:
             beside = {c for j in (k - 1, k, k + 1) for c in self.missed.get(j, [])}
             if self.cross and beside & {i - 1, i}:
                 continue                                   # the side of a box whose cross stitch is missing: already reported
-            if run >= self.lim.line_pieces:
+            if run >= self.lim.line_pieces and not (not self.cross and i not in self.edge_lines and self.shifted(s["full"], i, j)):
                 kind = "missing_stitch" if run == best.shape[1] else "stitch_gap"
                 out.append(self._found(kind, k, r, f"line {i + 1}", 1 - float(np.nanmin(best[i])), t,
                                        [(x - 12, j[0] * h, x + 12, (j[-1] + 1) * h)]))
             heavy = self.agree(rel[:, i])
-            edge = not self.cross and i in (0, len(self.pat.lines) - 1)      # loose cotton and folds darken the edge lines
+            edge = i in self.edge_lines                        # loose cotton and folds darken the edge lines
             if not edge and np.isfinite(heavy).all() and self.pat.line_ref[i].min() >= 4 and np.median(heavy) / deep > self.lim.heavy_ratio:
                 out.append(self._found("heavy_stitch", k, r, f"line {i + 1}", float(np.median(heavy)), t,
                                        [(x - 12, 0, x + 12, self.pi)]))
@@ -523,7 +534,7 @@ class Engine:
                 return [self._found("no_filling", k, r, "full width", len(flat) / len(L), t, [(L[0], 0, L[-1], self.pi)])]
             if near:
                 return []                                  # its border: single lines and wrinkles say nothing new
-            for i, side in ((0, "left edge"), (len(self.pat.lines) - 1, "right edge")):
+            for i, side in self.edge_lines.items():
                 x = self.pat.lines[i]
                 lost = [m for m in out if m.place == f"line {i + 1}" and m.kind in ("missing_stitch", "stitch_gap")]
                 out = [m for m in out if m not in lost]    # no edge stitch to be seen is an open edge too
@@ -550,6 +561,22 @@ class Engine:
         c = np.pad(p, ((0, 0), (5, 5)), mode="edge") * sign
         c = np.stack([c[:, j:j + p.shape[1]] for j in (0, 1, 2, 8, 9, 10)])
         return np.clip(100 * (np.minimum(c[:3].mean(0), c[3:].mean(0)) - sign * p), 0, None), ok
+
+    def shifted(self, full, i, pieces, reach=22):
+        """True when stitch line i is there but lies beside its place: cloth pulled together by a fold or a join moves it."""
+        L, v = self.pat.lines, int(round(self.pat.lines[i])) - self.xa
+        gap = min([abs(float(L[j] - L[i])) for j in (i - 1, i + 1) if 0 <= j < len(L)], default=99)
+        reach = min(reach, int(gap) - 14)                      # the next stitch line is another one
+        a, b = max(v - reach - 9, 0), min(v + reach + 10, full.shape[2])
+        n, got = max(self.pi // 20, 1), 0
+        for z in range(ZONES):
+            d, ok = self._line_pieces(full, i, z, a, b, n)
+            if d is None:
+                continue
+            want = [m for m, o in enumerate(ok) if o in pieces]
+            if want and np.median(d[want].max(1)) > .5 * self.pat.line_ref[i][z]:
+                got += 1
+        return got >= 3
 
     def splits(self, full, i, near=9, far=34):
         """True when a second line runs beside edge stitch i, on the cloth side: the edge has opened and the line has become two.

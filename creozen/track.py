@@ -14,6 +14,7 @@ class Tracker:
         lo, hi = pat.swing
         self.off = np.arange(np.floor(lo) - 4, np.ceil(hi) + 4.1, .5)
         lean = cam.info.get("lean")                       # some cameras see the cloth lean while it swings
+        lean = lean if pat.kind != "vertical" else None   # measured on swinging box cloth; vertical cloth does not swing
         self.lean0 = np.interp(pat.lines[0] + self.off - 80, *lean) if lean else np.zeros(len(self.off))
         self.Y = None
         self.X = self.lean = self.fit = 0.0
@@ -45,7 +46,30 @@ class Tracker:
             p = (np.arange(self.H) - self.Y) % self.pat.period
             use = ((p > 8) & (p < self.pat.period - 8))[:, None] & clean
         self._side(h, use, dt)
+        if self.pat.kind == "box":
+            self._ends(clean)
         return True
+
+    slip = 0                                              # whole boxes between the matched grid and the real cloth
+    slip_votes = 0
+
+    def _ends(self, clean):
+        """A uniform box grid matches as well one box to the side. The cloth edges are not uniform: the outer stitch lines
+        lie on the cloth, close to its edge, so they tell which box is the first one."""
+        P, L, W = self.pat.period, self.pat.lines, self.W
+        f = clean[self.H // 4:3 * self.H // 4].mean(0)
+        at = lambda x: float(f[int(x)]) if 0 <= x < W else 0.0
+        def score(k):
+            a, b = L[0] + self.X + k * P, L[-1] + self.X + k * P
+            return at(a + 10) + at(b - 10) - at(a - .75 * P) - at(b + .75 * P)
+        s = {k: score(k) for k in (-1, 0, 1)}
+        best = max(s, key=s.get)
+        if best != self.slip and s[best] > s.get(self.slip, -9) + .5:
+            self.slip_votes += 1
+            if self.slip_votes >= 3:                       # three pictures in a row agree
+                self.slip, self.slip_votes = best, 0
+        else:
+            self.slip_votes = 0
 
     def _forward(self, h, cols, dt):
         P = self.pat.period
@@ -112,4 +136,5 @@ class Tracker:
 
     def shape(self):
         """Matrix: upright cloth picture -> straightened camera picture."""
-        return np.float32([[1, -self.lean, self.X + self.lean * self.H / 2], [0, 1, 0]])
+        X = self.X + self.slip * self.pat.period
+        return np.float32([[1, -self.lean, X + self.lean * self.H / 2], [0, 1, 0]])
