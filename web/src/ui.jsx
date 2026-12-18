@@ -72,9 +72,9 @@ export function UnitProvider({ children }) {
       if (done) say(done)
       return r
     } catch (e) {
-      if (e.status === 401) {
+      if (e.status === 401 && site.online) return void refresh()
+      if (e.status === 401 || e.status === 423) {
         setSession((s) => ({ ...s, open: false }))
-        if (site.online) return
         return new Promise((ok) => setAsk({ go: () => run(job, done).then(ok), no: () => ok(undefined) }))
       }
       say(e.message, true)
@@ -91,7 +91,7 @@ export function UnitProvider({ children }) {
       {children}
       {ask && (
         <PinDialog
-          first={!session.pin_set}
+          first={!session.pin_set && !site.online}
           onClose={() => { ask.no(); setAsk(null) }}
           onOpen={async () => { const a = ask; setAsk(null); await refresh(); a.go() }}
         />
@@ -155,7 +155,7 @@ function PinDialog({ first, onClose, onOpen }) {
     e.preventDefault()
     if (first && pin !== again) return setError('The two PINs are not the same')
     try {
-      await api('/api/login', { json: { pin } })
+      await api(site.online ? '/api/unlock' : '/api/login', { json: { pin } })
       onOpen()
     } catch (x) {
       setError(x.message)
@@ -196,7 +196,32 @@ export function DefectCard({ d, onOpen }) {
   )
 }
 
-export function DefectDialog({ d, onClose, onReview, onStep }) {
+/** A short note of a person, on every line of the log. Enter or a click beside it saves, Escape leaves it as it was. */
+export function Remark({ table, id, value, name, done }) {
+  const { run } = useUnit()
+  const [text, setText] = useState(null) // null = not being written
+  const [busy, setBusy] = useState(false)
+  const [kept, setKept] = useState(null) // shown until the next answer brings it
+  useEffect(() => setKept(null), [value])
+  const now = kept ?? value ?? ''
+  const save = async () => {
+    const v = (text ?? '').trim().replace(/\s+/g, ' ')
+    if (busy || text === null) return
+    if (v === now) return setText(null)
+    setBusy(true)
+    const ok = await run(() => api(`/api/${table}/${id}/remark`, { json: { remark: v } }))
+    setBusy(false)
+    if (!ok) return // the text stays, so it can be sent again
+    setKept(v)
+    setText(null)
+    done?.()
+  }
+  if (text === null) return <button className={now ? 'remark' : 'remark none'} aria-label={now ? `Change remark of ${name}: ${now}` : `Add remark to ${name}`} onClick={() => setText(now)}>{now || 'Add remark'}</button>
+  return <input className="remark" type="text" maxLength="300" autoFocus aria-label={`Remark for ${name}`} placeholder="For example: thread changed" value={text} disabled={busy}
+    onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => { e.stopPropagation(); e.key === 'Enter' ? save() : e.key === 'Escape' && setText(null) }} />
+}
+
+export function DefectDialog({ d, onClose, onReview, onStep, onRemark }) {
   const [view, setView] = useState('marked')
   useEffect(() => {
     if (!onStep) return
@@ -224,6 +249,7 @@ export function DefectDialog({ d, onClose, onReview, onStep }) {
         <div><dt>Strength</dt><dd>{strength(d)}</dd></div>
         <div><dt>Pattern</dt><dd>{d.pattern}</dd></div>
         <div><dt>Job</dt><dd>{d.job_id}</dd></div>
+        <div><dt>Remark</dt><dd><Remark key={d.id} table="defects" id={d.id} value={d.remark} name={d.name} done={onRemark} /></dd></div>
       </dl>
     </Dialog>
   )

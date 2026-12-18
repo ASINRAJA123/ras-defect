@@ -10,11 +10,19 @@ from .settings import DEFECTS
 
 # what may be ordered from the online page; everything else works only at the unit
 ORDERS = [re.compile(x) for x in (r"POST /api/patterns/\d+/(use|rename)", r"DELETE /api/patterns/\d+", r"POST /api/learn", r"POST /api/learn/(accept|cancel)",
-                                  r"PUT /api/settings", r"POST /api/settings/reset", r"POST /api/system/restart", r"POST /api/defects/\d+/review")]
+                                  r"PUT /api/settings", r"POST /api/settings/reset", r"POST /api/system/restart", r"POST /api/defects/\d+/review", r"POST /api/(defects|periods|events)/\d+/remark")]
+# notes of the people at the machine: without the PIN, and from the online page also while the unit is off
+NOTES = re.compile(r"/api/(defects)/(\d+)/(review)|/api/(defects|periods|events)/(\d+)/(remark)")
 
 
 def may_order(method, path):
     return any(x.fullmatch(f"{method} {path}") for x in ORDERS)
+
+
+def clean_remark(v):
+    if not isinstance(v, str) or len(v) > 300:
+        raise ValueError("A remark can have at most 300 characters")
+    return " ".join(v.split())
 
 
 def has_picture(folder):
@@ -38,12 +46,33 @@ def off_kinds(c):
 
 
 def shifts(s):
-    marks = [(name, s[key]) for name, key in (("A", "shift_a"), ("B", "shift_b"), ("C", "shift_c"))][:s["shifts"]]
+    marks = [(name, s[key]) for name, key in (("1", "shift_a"), ("2", "shift_b"), ("3", "shift_c"))][:s["shifts"]]
     return sorted(marks, key=lambda m: m[1])
 
 
 def at(day, hhmm):
     return day.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
+
+
+def shift_times(s, day):
+    """(name, start, end) of one working day. The time after the last shift has the name "Outside shift"."""
+    marks = shifts(s)
+    begin, over = [(n, at(day, v)) for n, v in marks], at(day + timedelta(days=1), marks[0][1])
+    end = over
+    if s["shifts"] < 3:
+        end = at(day, s["shift_end"])
+        end = min(end if end > begin[-1][1] else end + timedelta(days=1), over)
+    out = [(n, t.timestamp(), u.timestamp()) for (n, t), (_, u) in zip(begin, begin[1:] + [("", end)])]
+    return out + ([("Outside shift", end.timestamp(), over.timestamp())] if end < over else [])
+
+
+def in_shift(s, a, b):
+    """Seconds of a..b that lie inside a shift."""
+    n, d = 0.0, datetime.fromtimestamp(a).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    while d.timestamp() < b:
+        n += sum(max(0, min(b, y) - max(a, x)) for name, x, y in shift_times(s, d) if name != "Outside shift")
+        d += timedelta(days=1)
+    return n
 
 
 def working_day(c, t):
@@ -75,23 +104,24 @@ def chosen_days(c, q):
 
 
 def times(c, a, b):
-    """Seconds per state inside a..b, and the single periods."""
+    """Seconds per state inside a..b, and the single periods. Outside the shifts only running counts: a machine that stands at night is not idle."""
+    st = db.settings(c)
     out, periods = {"RUNNING": 0.0, "STOPPED": 0.0, "UNKNOWN": 0.0, "NO CAMERA": 0.0}, []
     for r in c.execute("SELECT * FROM periods WHERE started<? AND COALESCE(ended, started)>? ORDER BY started", (b, a)):
         s, e = max(r["started"], a), min(r["ended"] or r["started"], b)
         if e > s:
-            out[r["state"]] += e - s
-            periods.append({"state": r["state"], "from": s, "to": e})
+            n = e - s if r["state"] == "RUNNING" else in_shift(st, s, e)
+            out[r["state"]] += n
+            periods.append({"id": r["id"], "state": r["state"], "from": s, "to": e, "counted": n, "remark": r["remark"] or ""})
     return out, periods
 
 
 def master(c, d0, d1):
     """One line per working day, shift and pattern."""
-    now, out, marks, off = time.time(), [], shifts(db.settings(c)), off_kinds(c)
+    now, out, st, off = time.time(), [], db.settings(c), off_kinds(c)
     d = d0
     while d <= d1:
-        begin = [(n, at(d, v).timestamp()) for n, v in marks] + [("", at(d + timedelta(days=1), marks[0][1]).timestamp())]
-        for (shift, s0), (_, s1) in zip(begin, begin[1:]):
+        for shift, s0, s1 in shift_times(st, d):
             lines = {}
             for j in c.execute("SELECT * FROM jobs WHERE started<? AND COALESCE(ended, ?)>? ORDER BY started", (s1, now, s0)).fetchall():
                 x, y = max(s0, j["started"]), min(s1, j["ended"] or now)
@@ -130,7 +160,7 @@ def runs(c, a, b):
     for j in c.execute("SELECT * FROM jobs WHERE started<? AND COALESCE(ended, ?)>? ORDER BY started", (b, time.time(), a)).fetchall():
         x, y = max(a, j["started"]), min(b, j["ended"] or time.time())
         t, periods = times(c, x, y)
-        stops = [p["to"] - p["from"] for p in periods if p["state"] == "STOPPED"]
+        stops = [p["counted"] for p in periods if p["state"] == "STOPPED" and p["counted"]]
         if y - x < 1:
             continue
         m = out[-1] if out and out[-1]["pattern"] == j["pattern"] and x - out[-1]["to"] < 600 else None
@@ -160,7 +190,7 @@ def log_rows(c, a, b):
     _, periods = times(c, a, b)
     out = [{"type": "period", "t": p["from"], **p} for p in periods if p["to"] - p["from"] >= 1]
     out += [{"type": "defect", "t": r["ts"], **defect(r)} for r in c.execute("SELECT d.*, j.kind pattern_kind FROM defects d LEFT JOIN jobs j ON j.id=d.job_id WHERE ts>=? AND ts<? ORDER BY ts", (a, b))]
-    out += [{"type": "event", "t": r["ts"], "level": r["level"], "text": r["text"]} for r in c.execute("SELECT * FROM events WHERE ts>=? AND ts<?", (a, b))]
+    out += [{"type": "event", "t": r["ts"], "id": r["id"], "level": r["level"], "text": r["text"], "remark": r["remark"] or ""} for r in c.execute("SELECT * FROM events WHERE ts>=? AND ts<?", (a, b))]
     off = off_kinds(c)
     out = [r for r in out if r.get("kind") not in off]
     return sorted(out, key=lambda r: r["t"])
@@ -236,12 +266,12 @@ def log_csv(c, q):
         d = [datetime.fromtimestamp(r["t"]).strftime("%Y-%m-%d"), clock(r["t"])]
         if r["type"] == "period":
             out.append(d + [{"RUNNING": "Machine running", "STOPPED": "Machine stopped", "UNKNOWN": "View blocked", "NO CAMERA": "No camera"}[r["state"]],
-                            "", "", "", clock(r["to"]), hms(r["to"] - r["from"]), "", ""])
+                            "", "", "", clock(r["to"]), hms(r["to"] - r["from"]), "", "", r["remark"]])
         elif r["type"] == "defect":
-            out.append(d + [r["name"], r["alarm"], r["row"], r["place"], "", "", round(r["strength"], 2), r["review"]])
+            out.append(d + [r["name"], r["alarm"], r["row"], r["place"], "", "", round(r["strength"], 2), r["review"], r["remark"] or ""])
         else:
-            out.append(d + [r["text"]] + [""] * 7)
-    return sheet("creozen_daily_log", ["Date", "Time", "What", "Alarm", "Row or section", "Place", "Until", "Length", "Strength", "Checked by a person"], out)
+            out.append(d + [r["text"]] + [""] * 7 + [r["remark"]])
+    return sheet("creozen_daily_log", ["Date", "Time", "What", "Alarm", "Row or section", "Place", "Until", "Length", "Strength", "Checked by a person", "Remark"], out)
 
 
 SHEETS = {"master": master_csv, "patterns": runs_csv, "log": log_csv}

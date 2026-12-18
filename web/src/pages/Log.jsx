@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { clock, iso, KIND, span, useApi } from '../api.js'
-import { Alarm, DefectDialog, useReview } from '../ui.jsx'
+import { Alarm, DefectDialog, Remark, useReview } from '../ui.jsx'
 
 const STATE = { RUNNING: ['Machine running', 'run'], STOPPED: ['Machine stopped', 'stop'], UNKNOWN: ['View blocked', 'unknown'], 'NO CAMERA': ['Camera disconnected', 'nocam'] }
 const hms = (s) => {
@@ -37,6 +37,9 @@ function Strip({ periods }) {
 }
 
 const Accuracy = ({ real, wrong, open }) => (real + wrong ? <><strong>{Math.round((100 * real) / (real + wrong))} %</strong><span className="soft">{real} of {real + wrong} right{open > 0 && `, ${open} open`}</span></> : <span className="soft">{open > 0 ? 'not checked yet' : '–'}</span>)
+
+// time outside the shifts is shown, but not added up
+const out = (p) => p.to - p.from - p.counted >= 1 && <span className="soft">+ {hms(p.to - p.from - p.counted)} outside shift</span>
 
 const BREAK = { STOPPED: ['Machine stopped', 'halt'], 'NO CAMERA': ['Camera disconnected', 'lost'], UNKNOWN: ['View blocked', ''] }
 
@@ -80,7 +83,7 @@ export default function Log() {
   const run = r.times.RUNNING
   const stop = r.times.STOPPED
   const idle = r.periods.filter((p) => p.state === 'STOPPED')
-  const stops = idle.length
+  const stops = idle.filter((p) => p.counted).length
   // a lost camera says nothing about the machine: listed here, but never added to the idle time
   const lost = r.periods.filter((p) => p.state === 'NO CAMERA')
   const dark = r.times['NO CAMERA']
@@ -129,7 +132,7 @@ export default function Log() {
             <thead><tr><th>Date</th><th>Shift</th><th>Pattern type</th><th>Start</th><th>End</th><th className="num">Machine time</th><th className="num">Running</th><th className="num">Idle</th><th className="num">Defects</th>{kinds.map((k) => <th key={k} className="num">{r.names[k]}</th>)}<th>Accuracy</th></tr></thead>
             <tbody>{m.map((x) => (
               <tr key={x.day + x.shift + x.pattern}>
-                <td>{nice(x.day)}</td><td>{x.shift}</td><td><strong>{x.pattern}</strong><span className="soft">{KIND[x.kind]}</span></td><td>{x.start ? clock(x.start) : '–'}</td><td>{x.end ? clock(x.end) : '–'}</td>
+                <td>{nice(x.day)}</td><td>{x.shift.length === 1 ? `Shift ${x.shift}` : x.shift}</td><td><strong>{x.pattern}</strong><span className="soft">{KIND[x.kind]}</span></td><td>{x.start ? clock(x.start) : '–'}</td><td>{x.end ? clock(x.end) : '–'}</td>
                 <td className="num">{hms(x.machine)}</td><td className="num">{hms(x.working)}</td><td className="num">{hms(x.idle)}</td><td className="num"><strong>{x.defects}</strong></td>
                 {kinds.map((k) => <td key={k} className="num">{x.kinds[k] || '–'}</td>)}<td><Accuracy real={x.real} wrong={x.false} open={x.unreviewed} /></td>
               </tr>
@@ -185,12 +188,12 @@ export default function Log() {
         <header><h2>All idle times</h2><span className="soft">Machine stopped {hms(stop)}, camera disconnected {hms(dark)}</span></header>
         {breaks.length ? (
           <div className="wide"><table className="log">
-            <thead><tr><th>No.</th><th>Date</th><th>What</th><th>Pattern</th><th>From</th><th>Until</th><th className="num">Machine stopped</th><th className="num">No picture</th></tr></thead>
+            <thead><tr><th>No.</th><th>Date</th><th>What</th><th>Pattern</th><th>From</th><th>Until</th><th className="num">Machine stopped</th><th className="num">No picture</th><th>Remark</th></tr></thead>
             <tbody>{breaks.map((p, i) => (
               <tr key={p.from}><td>{i + 1}</td><td>{nice(iso(new Date(p.from * 1000)))}</td><td><span className={`what ${BREAK[p.state][1]}`}><i />{BREAK[p.state][0]}</span></td><td>{(r.runs.find((x) => p.from >= x.from - 1 && p.from < x.to) || {}).pattern || '–'}</td><td>{clock(p.from)}</td>
-                <td>{p === r.periods.at(-1) ? <span className="soft">not yet, last seen {clock(p.to)}</span> : clock(p.to)}</td><td className="num">{p.state === 'STOPPED' ? <strong>{hms(p.to - p.from)}</strong> : '–'}</td><td className="num">{p.state === 'STOPPED' ? '–' : hms(p.to - p.from)}</td></tr>
+                <td>{p === r.periods.at(-1) ? <span className="soft">not yet, last seen {clock(p.to)}</span> : clock(p.to)}</td><td className="num">{p.state === 'STOPPED' ? <><strong>{hms(p.counted)}</strong>{out(p)}</> : '–'}</td><td className="num">{p.state === 'STOPPED' ? '–' : <>{hms(p.counted)}{out(p)}</>}</td><td><Remark table="periods" id={p.id} value={p.remark} name={`${BREAK[p.state][0]} ${clock(p.from)}`} done={reload} /></td></tr>
             ))}</tbody>
-            <tfoot><tr><td colSpan="6"><strong>Total</strong></td><td className="num"><strong>{hms(stop)}</strong></td><td className="num"><strong>{hms(dark + blind)}</strong></td></tr></tfoot>
+            <tfoot><tr><td colSpan="6"><strong>Total</strong></td><td className="num"><strong>{hms(stop)}</strong></td><td className="num"><strong>{hms(dark + blind)}</strong></td><td /></tr></tfoot>
           </table></div>
         ) : <p className="empty">The machine did not stop.</p>}
       </section>
@@ -213,7 +216,7 @@ export default function Log() {
         )}
         {rows.length ? (
           <div className="wide"><table className="log">
-            <thead><tr><th>Date and time</th><th>What</th><th>Place or length</th><th>Picture</th><th>Is it right?</th></tr></thead>
+            <thead><tr><th>Date and time</th><th>What</th><th>Place or length</th><th>Picture</th><th>Is it right?</th><th>Remark</th></tr></thead>
             <tbody>{rows.slice(0, shown).map((x) => x.type === 'defect' ? (
               <tr key={`d${x.id}`} className={x.review === 'false' ? 'offrow' : ''}>
                 <td>{stamp(x.t)}</td>
@@ -221,19 +224,20 @@ export default function Log() {
                 <td>{x.pattern_kind === 'vertical' ? 'Section' : 'Row'} {x.row}{x.row_end > x.row && `–${x.row_end}`}, {x.place}</td>
                 <td>{x.pictures ? <button className="thumb" aria-label={`Open picture of ${x.name}`} onClick={() => setOpen(x)}><img src={`/images/${x.id}/close.jpg`} alt="" loading="lazy" /></button> : <span className="soft">deleted</span>}</td>
                 <td><div className="switch"><button className={x.review === 'real' ? 'on' : ''} aria-pressed={x.review === 'real'} onClick={() => review(x, x.review === 'real' ? '' : 'real')}>Real</button><button className={x.review === 'false' ? 'on' : ''} aria-pressed={x.review === 'false'} onClick={() => review(x, x.review === 'false' ? '' : 'false')}>False</button></div></td>
+                <td><Remark table="defects" id={x.id} value={x.remark} name={`${x.name} ${clock(x.t)}`} done={reload} /></td>
               </tr>
             ) : x.type === 'period' ? (
-              <tr key={`p${x.from}`}><td>{stamp(x.from)}</td><td><i className={`dot ${STATE[x.state][1]}`} />{STATE[x.state][0]}</td><td>{span(x.to - x.from)}, until {clock(x.to)}</td><td /><td /></tr>
+              <tr key={`p${x.from}`}><td>{stamp(x.from)}</td><td><i className={`dot ${STATE[x.state][1]}`} />{STATE[x.state][0]}</td><td>{span(x.to - x.from)}, until {clock(x.to)}</td><td /><td /><td><Remark table="periods" id={x.id} value={x.remark} name={`${STATE[x.state][0]} ${clock(x.from)}`} done={reload} /></td></tr>
             ) : (
-              <tr key={`e${x.t}${x.text}`}><td>{stamp(x.t)}</td><td colSpan="4" className={x.level === 'error' ? 'error' : 'soft'}>{x.text}</td></tr>
+              <tr key={`e${x.id}`}><td>{stamp(x.t)}</td><td colSpan="4" className={x.level === 'error' ? 'error' : 'soft'}>{x.text}</td><td><Remark table="events" id={x.id} value={x.remark} name={x.text} done={reload} /></td></tr>
             ))}</tbody>
           </table></div>
         ) : <p className="empty">{tab === 'defects' ? 'No defects.' : tab === 'stops' ? 'No stops.' : 'Nothing was recorded.'}</p>}
         {rows.length > shown && <button className="center" onClick={() => setShown(shown + 300)}>Show more</button>}
         {r.cut && <p className="soft">Only the newest 3000 lines are shown. The CSV file has all of them.</p>}
       </section>
-      <p className="soft">A working day begins with the first shift; the night shift stays on the day on which it began. Accuracy = alarms marked “Real”, out of all alarms that a person checked. False alarms are not counted as defects.</p>
-      {open && <DefectDialog d={open} onClose={() => setOpen(null)} onReview={review} onStep={defects.length > 1 && defects.some((d) => d.id === open.id) ? step : undefined} />}
+      <p className="soft">A working day begins with the first shift. After the last shift a standing machine is not counted as idle. Accuracy = alarms marked “Real”, out of all alarms that a person checked. False alarms are not counted as defects.</p>
+      {open && <DefectDialog d={defects.find((x) => x.id === open.id) || open} onRemark={reload} onClose={() => setOpen(null)} onReview={review} onStep={defects.length > 1 && defects.some((d) => d.id === open.id) ? step : undefined} />}
     </>
   )
 }

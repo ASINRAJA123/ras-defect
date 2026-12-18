@@ -31,7 +31,7 @@ function Frame() {
         <span className="grow" />
         {data?.pattern && <span className="pat">{data.pattern}</span>}
         <span className={`state ${tone}`}><i />{word}</span>
-        {session.open && <button className="icon" title={session.online ? 'Log out' : 'Lock settings'} aria-label={session.online ? 'Log out' : 'Lock settings'} onClick={() => api('/api/logout', { method: 'POST' }).then(refresh)}><Icon name="lock" /></button>}
+        {(session.online || session.open) && <button className="icon" title={session.online ? 'Log out' : 'Lock settings'} aria-label={session.online ? 'Log out' : 'Lock settings'} onClick={() => api('/api/logout', { method: 'POST' }).then(refresh)}><Icon name="lock" /></button>}
       </header>
       <nav aria-label="Pages">
         {Object.entries(PAGES).map(([k, [n]]) => (
@@ -47,7 +47,7 @@ function Frame() {
 function Door() {
   const { session } = useUnit()
   if (!session.known) return null
-  return session.online && !session.open ? <Login /> : <Frame />
+  return session.online && !session.inside ? <Login /> : <Frame />
 }
 
 export default () => <UnitProvider><Door /></UnitProvider>

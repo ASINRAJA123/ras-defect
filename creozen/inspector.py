@@ -192,8 +192,9 @@ class Inspector:
             # the rod was looked for at the wrong place since the change: a "stop" that began then was not seen, take it back
             r = self.c.execute("SELECT * FROM periods WHERE id<? ORDER BY id DESC LIMIT 1", (self.period[0],)).fetchone() if self.period else None
             if r and self.period[1] == STOPPED and self.period[2] >= changed - 5 and r["ended"] >= self.period[2] - 1:
+                lost = self.c.execute("SELECT remark FROM periods WHERE id=?", (self.period[0],)).fetchone()["remark"] or ""
                 self.c.execute("DELETE FROM periods WHERE id=?", (self.period[0],))
-                self.c.execute("UPDATE periods SET ended=? WHERE id=?", (self.wall(), r["id"]))
+                self.c.execute("UPDATE periods SET ended=?, remark=COALESCE(NULLIF(remark, ''), ?) WHERE id=?", (self.wall(), lost, r["id"]))
                 self.period = (r["id"], r["state"], r["started"])
         self.use(s["id"], since=changed)
         self.c.execute("UPDATE jobs SET ended=MAX(started, ?) WHERE id=?", (changed, job))

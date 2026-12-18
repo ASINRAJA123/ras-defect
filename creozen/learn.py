@@ -10,6 +10,10 @@ from .machine import RUNNING
 from .pattern import Pattern
 
 BANDS = 12
+WIDE = .93             # share of the usual cloth width that must be free, else somebody stands at the side
+SAME = 14              # px: measured closer together than this, two lines are the two sides of one stitch
+NEAR = 24              # px: so close to a stitch twice as strong, a line is only its shadow or the hem
+EDGE_SEEN = .3         # share of pictures with cloth at a place; enough for a grid line of a box pattern
 LEANS = np.arange(-.06, .1401, .01)
 
 
@@ -88,7 +92,9 @@ def even_grid(pk, T, cloth):
         if hits[o] > best[0] + 1e-6 or (hits[o] > best[0] - .3 and step > best[1] * 1.8):
             best = (float(hits[o]), step, float(o))
     hit, step, o = best
-    inside = np.where(cloth > .85)[0]
+    # a box grid is always complete, from the edge line on one side to the edge line on the other. The cloth swings,
+    # so the edge columns are in view only part of the time: the grid goes wherever the cloth is seen now and then
+    inside = np.where(cloth > EDGE_SEEN)[0]
     a, b = inside[0] + 8, inside[-1] - 8
     n = np.arange(np.ceil((a - o) / step), np.floor((b - o) / step) + 1)
     if hit < .6 * len(pk) or len(n) < 3 or hit < .4 * (len(n) - 2):
@@ -143,6 +149,7 @@ class Learner:
         self.step = "Looking for the stitch lines"
         self.strength = 0.0
         self.pattern_draft = None
+        self.single = False                                # checked that no stitch was counted twice
 
     @property
     def progress(self):
@@ -167,15 +174,21 @@ class Learner:
                 self._geometry(t)
             return
         self.engine.process(pic, t, feed, frame)
+        if not self.single and len(self.engine.kept) >= 3:
+            self.single = self._single(t)
         if self.used - self.t1 >= self.normal_s and len(self.engine.kept) >= 10:
             self._normal()
 
     def _geometry(self, t):
         H, W = self.cam.H, self.cam.W
-        P, rows = np.array(self.P), np.array(self.rows)
+        P, rows, seen = np.array(self.P), np.array(self.rows), np.array(self.cloth)
+        wide = (seen > .85).sum(1)
+        free = wide >= WIDE * np.percentile(wide, 75)
+        if free.sum() >= 30:
+            P, rows, seen = P[free], rows[free], seen[free]
         pick = np.linspace(0, len(P) - 1, min(len(P), 120)).astype(int)
         T, X = lines_along(P[pick], H)
-        cloth = steady_cloth(np.array(self.cloth)[pick], X)
+        cloth = steady_cloth(seen[pick], X)
         period, self.strength = cross_period(rows, H)
         pk = find_lines(T, cloth, W)
         grid = even_grid(pk, T, cloth) if period else None
@@ -196,6 +209,28 @@ class Learner:
         self.t1 = self.used
         self.P = self.rows = self.cloth = None
         self.step = "Learning how good cloth looks"
+
+    def _single(self, t):
+        """A stitch has a dark and a bright side. When the cloth leaned while the lines were looked for, both can look like a line
+        of their own. Measured on single sections they lie on the same stitch: the weaker one goes. Returns True when all are real."""
+        e, p = self.engine, self.pattern_draft
+        if p.kind != "vertical":
+            return True
+        got = [r.stats for _, r in e.kept]
+        with np.errstate(all="ignore"):
+            at = p.lines + np.nanmedian(np.array([s["lx"] for s in got]), (0, 1, 3))
+            power = np.nanmedian(np.array([s["ls"] for s in got]), (0, 1, 3))
+        keep = np.ones(len(at), bool)
+        for i in range(len(at) - 1):
+            weak, strong = sorted((power[i], power[i + 1]))
+            if abs(at[i + 1] - at[i]) < SAME or p.lines[i + 1] - p.lines[i] < NEAR and weak < .5 * strong:
+                keep[i if power[i] < power[i + 1] else i + 1] = False
+        if keep.all():
+            return True
+        p.lines, p.sign = p.lines[keep], p.sign[keep]
+        self.engine = Engine(self.cam, p, fps=self.fps, learning=True)       # measure again with the right lines
+        self.t1 = self.used
+        return False
 
     def _normal(self):
         e, p = self.engine, self.pattern_draft

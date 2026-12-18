@@ -1,4 +1,5 @@
 """Everything that must survive a power cut: one SQLite file plus the picture folders."""
+import hashlib
 import json
 import os
 import queue
@@ -21,11 +22,11 @@ CREATE TABLE IF NOT EXISTS patterns(id INTEGER PRIMARY KEY, name TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, pattern_id INTEGER, pattern TEXT, kind TEXT, started REAL NOT NULL, ended REAL, rows INTEGER DEFAULT 0,
   not_checked INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS defects(id INTEGER PRIMARY KEY, job_id INTEGER, pattern TEXT, kind TEXT NOT NULL, alarm TEXT NOT NULL, ts REAL NOT NULL,
-  row INTEGER, row_end INTEGER, place TEXT, strength REAL, folder TEXT, review TEXT DEFAULT '');
+  row INTEGER, row_end INTEGER, place TEXT, strength REAL, folder TEXT, review TEXT DEFAULT '', remark TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS defects_ts ON defects(ts);
-CREATE TABLE IF NOT EXISTS periods(id INTEGER PRIMARY KEY, state TEXT NOT NULL, started REAL NOT NULL, ended REAL);
+CREATE TABLE IF NOT EXISTS periods(id INTEGER PRIMARY KEY, state TEXT NOT NULL, started REAL NOT NULL, ended REAL, remark TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS periods_t ON periods(started);
-CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, ts REAL NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, ts REAL NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, remark TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS commands(id INTEGER PRIMARY KEY, name TEXT NOT NULL, arg TEXT, ts REAL NOT NULL);
 """
 
@@ -38,11 +39,10 @@ def connect():
     c.execute("PRAGMA journal_mode=WAL")                         # a power cut cannot damage the file
     c.execute("PRAGMA synchronous=NORMAL")
     c.executescript(TABLES)
-    have = {r["name"] for r in c.execute("PRAGMA table_info(jobs)")}
-    for name, kind in (("matched", "REAL"), ("how", "TEXT DEFAULT ''")):       # added later: older units get them here
-        if name not in have:
+    for table, name, kind in (("jobs", "matched", "REAL"), ("jobs", "how", "TEXT DEFAULT ''"), *((t, "remark", "TEXT DEFAULT ''") for t in ("defects", "periods", "events"))):
+        if name not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:     # added later: older units get them here
             try:
-                c.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
             except sqlite3.OperationalError:
                 pass                                             # the other process was faster
     return c
@@ -64,6 +64,10 @@ def get(c, key, default=None):
 def put(c, key, value):
     c.execute("INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
               (key, json.dumps(value)))
+
+
+def pin_hash(pin, salt):
+    return hashlib.scrypt(pin.encode(), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1).hex()
 
 
 def say(text):

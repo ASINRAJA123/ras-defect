@@ -4,7 +4,7 @@ import { Icon, useUnit } from '../ui.jsx'
 import System from './System.jsx'
 
 export default function Settings({ status }) {
-  const { session, unlock, run, confirm } = useUnit()
+  const { session, refresh, unlock, run, confirm } = useUnit()
   const [d, setD] = useState(null)
   const [v, setV] = useState(null)
   const [tab, setTab] = useState('Defects')
@@ -17,7 +17,7 @@ export default function Settings({ status }) {
     return (
       <>
         <div className="head"><h1>Settings</h1></div>
-        <div className="locked"><Icon name="lock" size={28} /><p>Settings are protected with a PIN.</p><button className="main" onClick={unlock}>{session.pin_set ? 'Enter PIN' : 'Choose a PIN'}</button></div>
+        <div className="locked"><Icon name="lock" size={28} /><p>{site.online && !session.pin_set ? 'Settings are locked. No PIN is set yet: choose it first on the Settings page of the unit in the factory.' : 'Settings are locked with a PIN.'}</p>{(session.pin_set || !site.online) && <button className="main" onClick={unlock}>{session.pin_set ? 'Enter PIN' : 'Choose a PIN'}</button>}</div>
       </>
     )
   const set = (k, x) => setV((o) => ({ ...o, [k]: x }))
@@ -52,7 +52,9 @@ export default function Settings({ status }) {
     <>
       <div className="head">
         <h1>Settings</h1>
-        <button onClick={reset}>Reset to tested values</button>
+        <div className="row wrap">
+          <button onClick={reset}>Reset to tested values</button>
+        </div>
       </div>
       <div className="tabs" role="tablist">{['Defects', 'General', 'Shifts', 'Saving', 'Camera', ...(site.online ? [] : ['PIN']), 'System'].map((t) => <button key={t} role="tab" aria-selected={t === tab} onClick={() => setTab(t)}>{t}</button>)}</div>
 

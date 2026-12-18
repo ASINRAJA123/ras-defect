@@ -14,7 +14,7 @@ import numpy as np
 from pymongo import MongoClient, ReplaceOne
 
 from . import db
-from .report import may_order
+from .report import NOTES, may_order
 
 HOME = f"http://127.0.0.1:{os.environ.get('CREOZEN_PORT', '8080')}"
 TABLES = {"jobs": 5, "periods": 5, "defects": 300, "events": 100}      # the newest rows are compared at every round, all of them now and then
@@ -100,6 +100,7 @@ class Cloud:
             self.docs[name] = text
 
     def pages(self):
+        self.state("pin", db.get(self.c, "pin"))               # salt and hash only: the online page asks for the same PIN
         for name in ("patterns", "settings", "system"):
             code, d = local("GET", f"/api/{name}")
             if code == 200:
@@ -109,7 +110,7 @@ class Cloud:
         """Carries out what was ordered online. An order without the right signature or an old one is not done."""
         for o in list(self.m.orders.find({"answer": None}).sort("at", 1).limit(20)):
             method, path, text, at = (str(o.get(k, "")) for k in ("method", "path", "text", "at"))
-            late = path.endswith("/review")                    # real or false may come late, everything else only at once
+            late = bool(NOTES.fullmatch(path))                 # real or false and remarks may come late, everything else only at once
             try:
                 fresh = time.time() - float(at) < (30 * 86400 if late else 60)
             except ValueError:

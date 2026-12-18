@@ -24,6 +24,7 @@ from creozen import db, report
 
 KEY, PASSWORD = os.environ.get("CREOZEN_KEY", ""), os.environ.get("CREOZEN_ONLINE_PASSWORD", "")
 KEEP = 7 * 86400
+OPEN = 30 * 60                                                          # s: after this the settings are locked again
 HIDDEN = "********"
 _m, _seen = None, 0.0
 
@@ -84,17 +85,32 @@ report.has_picture = bool
 
 
 # ---------------------------------------------------------------- login
-def login(m, password):
-    w = m.state.find_one({"_id": "login"}) or {}
+def limited(m, door, right, wrong):
+    """After 5 wrong tries in a row everybody waits a minute."""
+    w = m.state.find_one({"_id": door}) or {}
     if w.get("until", 0) > time.time():
         raise Answer(429, {"error": f"Too many wrong tries. Wait {w['until'] - time.time():.0f} seconds."})
-    if not PASSWORD or not hmac.compare_digest(hashlib.sha256(password.encode()).digest(), hashlib.sha256(PASSWORD.encode()).digest()):
+    if not right():
         n = w.get("wrong", 0) + 1
-        m.state.replace_one({"_id": "login"}, {"_id": "login", "wrong": n, "until": time.time() + 60 if n % 5 == 0 else 0}, upsert=True)
-        raise Answer(403, {"error": "Wrong password"})
-    m.state.delete_one({"_id": "login"})
+        m.state.replace_one({"_id": door}, {"_id": door, "wrong": n, "until": time.time() + 60 if n % 5 == 0 else 0}, upsert=True)
+        raise Answer(403, {"error": wrong})
+    m.state.delete_one({"_id": door})
+
+
+def login(m, password):
+    limited(m, "login", lambda: bool(PASSWORD) and hmac.compare_digest(hashlib.sha256(password.encode()).digest(), hashlib.sha256(PASSWORD.encode()).digest()), "Wrong password")
+    raise Answer(200, {"ok": True}, **ticket())
+
+
+def ticket():
     end = str(int(time.time()) + KEEP)
-    raise Answer(200, {"ok": True}, **{"Set-Cookie": f"creozen={end}.{seal(end)}; Path=/; Max-Age={KEEP}; HttpOnly; Secure; SameSite=Strict"})
+    return {"Set-Cookie": f"creozen={end}.{seal(end)}; Path=/; Max-Age={KEEP}; HttpOnly; Secure; SameSite=Strict"}
+
+
+def renewed(cookie):
+    """A screen that is always in use stays logged in: once a day it gets a new ticket."""
+    end = SimpleCookie(cookie)["creozen"].value.split(".")[0]
+    return ticket() if float(end) - time.time() < KEEP - 86400 else {}
 
 
 def logged_in(cookie):
@@ -105,17 +121,39 @@ def logged_in(cookie):
         return False
 
 
+def unlock(m, pin):
+    """Settings and patterns also need the PIN of the unit. A new PIN closes all open doors, because its hash is in the seal."""
+    saved = state("pin")[0]
+    if not saved:
+        raise Answer(403, {"error": "No PIN is set yet. Choose it first on the Settings page of the unit in the factory."})
+    limited(m, "unlock", lambda: hmac.compare_digest(db.pin_hash(pin, saved["salt"]), saved["hash"]), "Wrong PIN")
+    end = str(int(time.time()) + OPEN)
+    raise Answer(200, {"ok": True}, **{"Set-Cookie": f"creozen_open={end}.{seal('open' + end + saved['hash'])}; Path=/; Max-Age={OPEN}; HttpOnly; Secure; SameSite=Strict"})
+
+
+def unlocked(cookie, saved):
+    try:
+        end, mark = SimpleCookie(cookie or "")["creozen_open"].value.split(".")
+        return bool(saved) and hmac.compare_digest(mark, seal("open" + end + saved["hash"])) and float(end) > time.time()
+    except (KeyError, ValueError):
+        return False
+
+
 # ---------------------------------------------------------------- orders to the unit
 def order(m, method, path, data):
     if not report.may_order(method, path):
         raise Answer(400, {"error": "This works only on the page of the unit in the factory"})
     if path == "/api/settings" and isinstance(data, dict) and data.get("camera_url", HIDDEN) != HIDDEN:
         raise Answer(400, {"error": "The camera address can be changed only in the factory"})
-    r = re.fullmatch(r"/api/defects/(\d+)/review", path)
+    r = report.NOTES.fullmatch(path)
     if r:
-        if not isinstance(data, dict) or data.get("review") not in ("real", "false", ""):
+        table, i, field = (x for x in r.groups() if x)
+        v = data.get(field) if isinstance(data, dict) else None
+        if field == "remark":
+            v = report.clean_remark(v)
+        elif v not in ("real", "false", ""):
             raise Answer(400, {"error": "real, false or empty is needed"})
-        if not m.defects.update_one({"_id": int(r[1])}, {"$set": {"review": data["review"]}}).matched_count:
+        if not m[table].update_one({"_id": int(i)}, {"$set": {field: v}}).matched_count:
             raise Answer(404, {"error": "not found"})
     elif time.time() - state("status")[1] > 40:
         raise Answer(503, {"error": "The unit in the factory is not connected now"})
@@ -136,7 +174,8 @@ def answer(method, path, q, data, cookie):
     global _seen
     inside = logged_in(cookie)
     if path == "/api/session":
-        raise Answer(200, {"online": True, "pin_set": True, "open": inside})
+        saved = state("pin")[0] if inside else None
+        raise Answer(200, {"online": True, "inside": inside, "pin_set": bool(saved), "open": inside})                    # settings lock left out for now: logged in = open
     m = mongo()
     if path == "/api/login" and method == "POST":
         login(m, str((data or {}).get("pin", ""))[:200])
@@ -144,6 +183,10 @@ def answer(method, path, q, data, cookie):
         raise Answer(200, {"ok": True}, **{"Set-Cookie": "creozen=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"})
     if not inside:
         raise Answer(401, {"error": "Please log in first"})
+    if path == "/api/unlock" and method == "POST":
+        unlock(m, str((data or {}).get("pin", ""))[:64])
+    if path == "/api/lock" and method == "POST":
+        raise Answer(200, {"ok": True}, **{"Set-Cookie": "creozen_open=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"})
     if method != "GET":
         order(m, method, path, data)
     if path == "/api/status":
@@ -153,7 +196,7 @@ def answer(method, path, q, data, cookie):
             s |= {"state": "OFFLINE", "alive": False, "offline_since": at, "learn": None, "stop_warning": False}
         else:
             s["now"] += time.time() - at
-        raise Answer(200, s)
+        raise Answer(200, s, **renewed(cookie))
     if path == "/api/live.jpg":
         if time.time() - _seen > 5:                            # tells the unit that somebody is watching
             _seen = time.time()

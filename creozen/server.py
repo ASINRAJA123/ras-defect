@@ -53,15 +53,14 @@ async def body(req):
 
 
 # ---------------------------------------------------------------- PIN
-def pin_hash(pin, salt):
-    return hashlib.scrypt(pin.encode(), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1).hex()
+OPEN = 12 * 3600                                               # s: how long the PIN stays open (settings lock: left out for now)
 
 
 def set_pin(c, pin):
     if not re.fullmatch(r"\d{4,12}", str(pin)):
         raise ValueError("The PIN must have 4 to 12 digits")
     salt = secrets.token_hex(16)
-    db.put(c, "pin", {"salt": salt, "hash": pin_hash(str(pin), salt)})
+    db.put(c, "pin", {"salt": salt, "hash": db.pin_hash(str(pin), salt)})
 
 
 def logged_in(req):
@@ -72,20 +71,20 @@ def logged_in(req):
 
 def start_session(app, res):
     token = secrets.token_urlsafe(32)
-    app["state"]["sessions"] = {k: v for k, v in app["state"]["sessions"].items() if v > time.time()} | {token: time.time() + 12 * 3600}
-    res.set_cookie("creozen", token, httponly=True, samesite="Strict", max_age=12 * 3600)
+    app["state"]["sessions"] = {k: v for k, v in app["state"]["sessions"].items() if v > time.time()} | {token: time.time() + OPEN}
+    res.set_cookie("creozen", token, httponly=True, samesite="Strict", max_age=OPEN)
     return res
 
 
 @web.middleware
 async def guard(req, handler):
-    """Everything that changes something needs the PIN, except saying whether a defect is real or false."""
+    """Everything that changes something needs the PIN, except saying whether a defect is real or false, and remarks."""
     p = req.path
     if p.startswith("/api/") and req.method not in ("GET", "HEAD"):
         origin = req.headers.get("Origin")
         if origin and origin.split("://", 1)[-1] != req.host:
             return bad("not allowed from another page", 403)
-        free = p in ("/api/login", "/api/logout", "/api/button") or re.fullmatch(r"/api/defects/\d+/review", p)
+        free = p in ("/api/login", "/api/logout", "/api/button") or report.NOTES.fullmatch(p)
         if not free and not logged_in(req):
             return bad("Please enter the PIN first", 401)
     elif p == "/api/settings" and not logged_in(req):
@@ -121,7 +120,7 @@ async def login(req):
         set_pin(c, pin)
         db.event(c, "info", "The PIN was set")
     else:
-        h = await asyncio.to_thread(pin_hash, pin[:64], saved["salt"])
+        h = await asyncio.to_thread(db.pin_hash, pin[:64], saved["salt"])
         if not hmac.compare_digest(h, saved["hash"]):
             app["state"]["wrong"] += 1
             if app["state"]["wrong"] % 5 == 0:
@@ -288,6 +287,14 @@ async def review(req):
     if v not in ("real", "false", ""):
         return bad("real, false or empty is needed")
     if not req.app["db"].execute("UPDATE defects SET review=? WHERE id=?", (v, int(req.match_info["id"]))).rowcount:
+        return bad("not found", 404)
+    return web.json_response({"ok": True})
+
+
+@routes.post(r"/api/{table:(defects|periods|events)}/{id:\d+}/remark")
+async def remark(req):
+    v = report.clean_remark((await body(req)).get("remark"))
+    if not req.app["db"].execute(f"UPDATE {req.match_info['table']} SET remark=? WHERE id=?", (v, int(req.match_info["id"]))).rowcount:
         return bad("not found", 404)
     return web.json_response({"ok": True})
 
@@ -466,6 +473,106 @@ async def upload_video(req):
     return web.json_response({"ok": True})
 
 
+# ---------------------------------------------------------------- recordings of new cloth, to make a pattern from later
+RECS = db.DATA / "recordings"
+REC_MAX = 15 * 60                                          # seconds; a forgotten recording stops by itself
+
+
+def rec_list():
+    RECS.mkdir(parents=True, exist_ok=True)
+    out = []
+    for f in sorted(RECS.glob("*.mkv"), reverse=True):
+        st = f.stat()
+        out.append({"file": f.name, "name": f.stem.split("_", 2)[-1], "size": st.st_size, "time": st.st_mtime})
+    return out
+
+
+@routes.get("/api/recordings")
+async def recordings(req):
+    r = req.app["state"].get("rec")
+    now = None if r is None else {"name": r["name"], "started": r["started"], "max": REC_MAX}
+    return web.json_response({"active": now, "files": rec_list()})
+
+
+@routes.post("/api/recordings/start")
+async def rec_start(req):
+    st, c = req.app["state"], req.app["db"]
+    if st.get("rec"):
+        return bad("A recording is already running")
+    url = db.settings(c)["camera_url"]
+    if not url:
+        return bad("The camera address is not set")
+    if shutil.disk_usage(db.DATA).free < 3e9:
+        return bad("Not enough free disk space")
+    name = good_name((await body(req)).get("name"))
+    RECS.mkdir(parents=True, exist_ok=True)
+    f = RECS / f"{time.strftime('%Y%m%d-%H%M%S')}_{re.sub(r'[^A-Za-z0-9 ._-]', '', name).strip().replace(' ', '-') or 'cloth'}.mkv"
+    # only a copy of the camera stream: no decoding, so the inspection is not slowed down
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url, "-t", str(REC_MAX),
+        "-an", "-c:v", "copy", "-y", str(f), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    st["rec"] = {"name": name, "started": time.time(), "proc": proc, "file": f}
+
+    async def wait():
+        await proc.wait()
+        if st.get("rec") and st["rec"]["proc"] is proc:
+            st["rec"] = None
+        if f.exists() and f.stat().st_size < 100_000:      # nothing came from the camera
+            f.unlink(missing_ok=True)
+    st["rec_task"] = asyncio.create_task(wait())
+    return web.json_response({"ok": True, "file": f.name})
+
+
+async def rec_end(st):
+    r = st.get("rec")
+    if not r:
+        return
+    p = r["proc"]
+    try:
+        p.stdin.write(b"q")                                 # ffmpeg closes the file properly
+        await p.stdin.drain()
+        await asyncio.wait_for(p.wait(), 10)
+    except Exception:
+        p.kill()
+    st["rec"] = None
+
+
+@routes.post("/api/recordings/stop")
+async def rec_stop(req):
+    if not req.app["state"].get("rec"):
+        return bad("No recording is running")
+    await rec_end(req.app["state"])
+    return web.json_response({"ok": True})
+
+
+def rec_file(req):
+    f = RECS / req.match_info["file"]
+    if f.parent != RECS or f.suffix != ".mkv" or not f.is_file():
+        raise web.HTTPNotFound()
+    return f
+
+
+@routes.get(r"/api/recordings/{file}/download")
+async def rec_download(req):
+    f = rec_file(req)
+    return web.FileResponse(f, headers={"Content-Disposition": f'attachment; filename="{f.name}"'})
+
+
+@routes.delete(r"/api/recordings/{file}")
+async def rec_delete(req):
+    r = req.app["state"].get("rec")
+    f = rec_file(req)
+    if r and r["file"] == f:
+        return bad("Stop the recording first")
+    f.unlink()
+    return web.json_response({"ok": True})
+
+
+async def rec_shutdown(app):
+    await rec_end(app["state"])
+
+
+
 @routes.post("/api/learn")
 async def learn(req):
     db.command(req.app["db"], "learn", good_name((await body(req)).get("name")))
@@ -572,6 +679,7 @@ def make_app():
     (db.RUN / "learn_video.json").unlink(missing_ok=True)
     app["viewers"] = set()
     app.on_shutdown.append(close_streams)
+    app.on_shutdown.append(rec_shutdown)
     app.add_routes(routes)
     return app
 

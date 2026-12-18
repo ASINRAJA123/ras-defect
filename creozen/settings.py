@@ -37,10 +37,11 @@ def _schema():
                  help="For folds, stains and wrinkles. Black spots have their own check."),
         ]),
         dict(group="Shifts", items=[
-            dict(key="shifts", label="Shifts per day", unit="", type="int", default=3, min=1, max=3, help="Used in the master table. A shift over midnight counts for the day on which it starts."),
-            dict(key="shift_a", label="Shift A starts at", type="time", default="06:00", help="Start of the first shift."),
-            dict(key="shift_b", label="Shift B starts at", type="time", default="14:00", help="Only used with 2 or 3 shifts."),
-            dict(key="shift_c", label="Shift C starts at", type="time", default="22:00", help="Only used with 3 shifts."),
+            dict(key="shifts", label="Shifts per day", unit="", type="int", default=2, min=1, max=3, help="Used in the master table. A shift over midnight counts for the day on which it starts."),
+            dict(key="shift_a", label="Shift 1 starts at", type="time", default="06:00", help="Start of the first shift."),
+            dict(key="shift_b", label="Shift 2 starts at", type="time", default="14:00", help="Only used with 2 or 3 shifts."),
+            dict(key="shift_c", label="Shift 3 starts at", type="time", default="22:00", help="Only used with 3 shifts."),
+            dict(key="shift_end", label="Last shift ends at", type="time", default="22:00", help="Only used with 1 or 2 shifts. After this time a standing machine is not counted as idle."),
         ]),
         dict(group="Saving", items=[
             dict(key="keep_days", label="Keep defect pictures for", unit="days", type="int", default=60, min=1, max=730, help="Older pictures are deleted."),
