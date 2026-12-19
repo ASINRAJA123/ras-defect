@@ -5,6 +5,10 @@ import cv2
 import numpy as np
 
 RUNNING, STOPPED, UNKNOWN = "RUNNING", "STOPPED", "UNKNOWN"
+ROD_BRIGHTER = 6.0        # rod box brighter than the clear rod by this = something in front of it
+ROD_BRIGHT_SHARE = .08    # or this much more of it bright
+PERSON_JUMP = 10.0        # change between two pictures that only a person makes (the rod itself stays below ~6)
+ROD_HOLD_MAX = 60.0       # seconds; hidden longer than this, the old way decides again
 
 
 class Patch:
@@ -43,6 +47,8 @@ class Machine:
             self.bars.append((m, Patch(b["limit"])))
         self.past = deque()
         self.votes = deque()
+        self.rod_ref, self.rod_hidden_since = [], None
+        self.guard, self.guard_ref = [tuple(b) for b in cam.info.get("rod_guard", [])], []
         self.speeds = deque()
         self.speed = 22.0                                  # straightened pixels per second, updated all the time
         self.last_move = self.last_seen = None
@@ -67,6 +73,7 @@ class Machine:
         now = dict(t=t, rods=[], bars=[], cotton=self._cotton(R, edges))
         for (x0, y0, x1, y1), _ in self.rods:
             now["rods"].append(cv2.GaussianBlur(gray[y0:y1, x0:x1], (0, 0), 1).astype(np.float32))
+        now["guard"] = [cv2.GaussianBlur(gray[y0:y1, x0:x1], (0, 0), 1).astype(np.float32) for x0, y0, x1, y1 in self.guard]
         for m, _ in self.bars:
             s = cv2.remap(gray, *m, cv2.INTER_LINEAR).astype(np.float32)
             now["bars"].append((s, (cv2.GaussianBlur(s, (0, 0), 1) - cv2.GaussianBlur(s, (0, 0), 5))[3:-3, 10:-10]))
@@ -77,9 +84,48 @@ class Machine:
         if len(self.past) > 12:
             self.past.popleft()
         hid_r = [p.covered(a, t) for a, (_, p) in zip(now["rods"], self.rods)]
+        # a person near the rod: an arm, a face or a shirt enters the rod box. The rod is black with a few white
+        # threads; anything else makes the box brighter. That box then says nothing about the rod turning
+        for i, a in enumerate(now["rods"]):
+            m, b = float(a.mean()), float((a > 110).mean())
+            ref = self.rod_ref[i] if i < len(self.rod_ref) else None
+            if ref is None:
+                self.rod_ref.append([m, b])
+                continue
+            if m > ref[0] + ROD_BRIGHTER or b > ref[1] + ROD_BRIGHT_SHARE:
+                hid_r[i] = True
+            elif not hid_r[i]:
+                ref[0], ref[1] = .98 * ref[0] + .02 * m, .98 * ref[1] + .02 * b     # follows slow light changes
         hid_b = [p.covered(a, t) for (a, _), (_, p) in zip(now["bars"], self.bars)]
         if old is None:
             return 0.0
+        # the rod itself never changes by more than about 6 between two pictures; a person in front does (14 to 77).
+        # The guard areas along the rod only watch for people, they never decide running or stopped
+        for i, (a, b) in enumerate(zip(now["rods"], old["rods"])):
+            if float(np.abs(a - b).mean()) > PERSON_JUMP:
+                hid_r[i] = True
+        for i, (a, b) in enumerate(zip(now["guard"], old.get("guard", []))):
+            m = float(a.mean())
+            ref = self.guard_ref[i] if i < len(self.guard_ref) else None
+            if ref is None:
+                self.guard_ref.append(m)
+                continue
+            if float(np.abs(a - b).mean()) > PERSON_JUMP or m > ref + ROD_BRIGHTER:
+                hid_r.append(True)
+            else:
+                self.guard_ref[i] = .98 * ref + .02 * m
+        if self.rods and any(hid_r):
+            self.rod_hidden_since = self.rod_hidden_since or t
+        else:
+            self.rod_hidden_since = None
+        if self.rod_hidden_since is not None and t - self.rod_hidden_since < ROD_HOLD_MAX:
+            # someone at the rod: the state stays as it is (the white bars and the cotton are moved by people too)
+            self.why = "rod hidden"
+            self.last_seen = t                             # held, not lost: no STOPPED or UNKNOWN from waiting
+            if self.state == RUNNING:
+                self.last_move = t
+            self.votes.clear()
+            return self.speed * dt if self.state == RUNNING else 0.0
 
         seen, move, why = False, False, []
         for a, b, (_, p) in zip(now["rods"], old["rods"], self.rods):
