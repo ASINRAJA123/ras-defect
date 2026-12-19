@@ -7,6 +7,7 @@ import numpy as np
 RUNNING, STOPPED, UNKNOWN = "RUNNING", "STOPPED", "UNKNOWN"
 ROD_BRIGHTER = 6.0        # rod box brighter than the clear rod by this = something in front of it
 ROD_BRIGHT_SHARE = .08    # or this much more of it bright
+STICK_S = 4.0             # seconds of sticker pulses looked at
 PERSON_JUMP = 10.0        # change between two pictures that only a person makes (the rod itself stays below ~6)
 ROD_HOLD_MAX = 60.0       # seconds; hidden longer than this, the old way decides again
 
@@ -34,6 +35,43 @@ class Patch:
         return away
 
 
+class Stickers:
+    """Striped stickers on the white bars. While the machine runs the bars turn: every sticker comes round about once a
+    second, so its dark stripes appear and disappear again and again. Standing, nothing pulses. A person in front makes
+    one big jump in one place, never the same steady pulse on several stickers."""
+    K = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+
+    def __init__(self, boxes):
+        self.boxes = boxes
+        self.hist = [deque() for _ in boxes]               # (t, score) of the last seconds
+
+    def update(self, gray, t):
+        """Returns 'run', 'stop' or None (not clear) and how many stickers pulse / are quiet."""
+        pulsing = quiet = 0
+        for (x0, y0, x1, y1), h in zip(self.boxes, self.hist):
+            bh = cv2.morphologyEx(gray[y0:y1, x0:x1], cv2.MORPH_BLACKHAT, self.K)
+            h.append((t, float((bh > 30).sum())))
+            while t - h[0][0] > STICK_S:
+                h.popleft()
+            if t - h[0][0] < .8 * STICK_S:
+                continue
+            v = np.array([s for _, s in h])
+            base = float(np.median(v))
+            peak = v > base * 1.3 + 25                      # the stripes are in view
+            starts = int(np.sum(peak[1:] & ~peak[:-1]))     # how many times they came into view
+            if v.max() > base * 4 + 300:
+                continue                                    # one huge change: a person or a hand in front
+            if 2 <= starts <= 8:
+                pulsing += 1
+            elif starts == 0:
+                quiet += 1
+        if pulsing >= 2:
+            return "run", pulsing, quiet
+        if quiet >= 3 and pulsing == 0:
+            return "stop", pulsing, quiet
+        return None, pulsing, quiet
+
+
 class Machine:
     def __init__(self, cam, stop_after=10.0):
         self.cam, self.stop_after = cam, stop_after
@@ -48,6 +86,8 @@ class Machine:
         self.past = deque()
         self.votes = deque()
         self.rod_ref, self.rod_hidden_since = [], None
+        self.stickers = Stickers([tuple(b) for b in cam.info.get("stickers", [])]) if cam.info.get("stickers") else None
+        self.sticker_said = None
         self.guard, self.guard_ref = [tuple(b) for b in cam.info.get("rod_guard", [])], []
         self.speeds = deque()
         self.speed = 22.0                                  # straightened pixels per second, updated all the time
@@ -97,6 +137,14 @@ class Machine:
             elif not hid_r[i]:
                 ref[0], ref[1] = .98 * ref[0] + .02 * m, .98 * ref[1] + .02 * b     # follows slow light changes
         hid_b = [p.covered(a, t) for (a, _), (_, p) in zip(now["bars"], self.bars)]
+        if self.stickers is not None:
+            said, n_run, n_quiet = self.stickers.update(gray, t)
+            self.sticker_said = said
+            if said is not None:
+                self.why = f"stickers ({n_run} turning)" if said == "run" else "stickers still"
+                self.rod_hidden_since = None
+                self._decide(t, True, said == "run")
+                return self.speed * dt if self.state == RUNNING else 0.0
         if old is None:
             return 0.0
         # the rod itself never changes by more than about 6 between two pictures; a person in front does (14 to 77).
