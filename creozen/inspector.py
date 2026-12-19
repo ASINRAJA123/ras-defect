@@ -463,8 +463,11 @@ class Inspector:
                 self.cut(t)
             pic = self.cam.straighten(f)
             e = self.learner.engine if self.learner else self.engine
-            # running / stopped never depends on the pattern: the rod decides (bars or cotton when a person hides it)
-            feed = self.machine.update(f[:gray_rows], pic[0], t, tuple(self.cam.info["cotton"]), None)
+            edges = (int(e.pat.lines[0]), int(e.pat.lines[-1])) if e else self.cam.info["cotton"]
+            y = e.track.Y if e and e.cross and not e.covered else None
+            if y is not None and e.pat.match and e.track.fit < UNSURE_FIT * e.pat.match and t - self.connected > 5:
+                y = None                                   # perhaps another cloth: its rows mean nothing, the rod decides
+            feed = self.machine.update(f[:gray_rows], pic[0], t, edges, y)
             was = self.still.moved
             if self.still.update(f[:gray_rows], t) != was:
                 self.event("info" if was else "error", "The camera is in its place again" if was else "The camera was moved")
@@ -477,8 +480,7 @@ class Inspector:
                 except LearnError as x:
                     self.learner, self.learn_error = None, str(x)
                     self.event("error", str(x))
-            elif self.engine and not self.learned and self.machine.state != STOPPED:
-                # a standing cloth is not checked: the grid and the row count stay where they are
+            elif self.engine and not self.learned:
                 self.deliver(self.engine.process(pic, t, feed, f), t)
                 if not self.compare(f, pic, t):
                     self.fits(min(gap, 1.0))
