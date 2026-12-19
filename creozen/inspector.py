@@ -24,6 +24,7 @@ from .video import FFmpegReader, FFmpegWriter
 
 WARM_S = 20                 # seconds of visible cloth after a start or a cut before results are trusted
 POOR_FIT = .4               # share of the learned fit below which the cloth does not belong to this pattern
+ROWS_MIN = 8.0             # box cloth: strength of the row stitches below which there are no rows
 UNSURE_FIT = .7             # below this the other saved patterns are compared, and results wait
 WAIT_S = 4.0                # every result waits this long, so that a pattern change is noticed before a false alarm is given
 COMPARE_S = 8.0             # seconds of visible cloth for the comparison
@@ -96,6 +97,7 @@ class Inspector:
     def begin(self):
         """Results wait until the cloth fits the pattern, so a wrong pattern never fills the list with false alarms."""
         self.warm, self.held, self.seen_s, self.bad_s, self.poor_s, self.mismatch = True, [], 0.0, 0.0, 0.0, False
+        self.rows_avg = ROWS_MIN * 2                       # box rows: assumed there until the pictures say otherwise
 
     def fits(self, dt):
         """Call with every picture on which the cloth was visible."""
@@ -104,7 +106,10 @@ class Inspector:
             self.seen_s += 0 if e.covered else dt
         else:
             self.seen_s += dt
-            good = e.track.fit >= POOR_FIT * self.pattern.match
+            # a box pattern needs its rows: vertical cloth has lines at almost the same spacing and would fit it too.
+            # Rows signal: box cloth 13 and more, cloth without rows below 4
+            self.rows_avg = .9 * getattr(self, "rows_avg", ROWS_MIN * 2) + .1 * e.track.seam
+            good = e.track.fit >= POOR_FIT * self.pattern.match and (not e.cross or not e.along or self.rows_avg >= ROWS_MIN)
             poor = e.track.fit < 1.5 * POOR_FIT * self.pattern.match and self.machine.state == RUNNING
             self.poor_s = self.poor_s + dt if poor else 0.0
             self.bad_s = 0.0 if good else self.bad_s + dt
@@ -458,11 +463,8 @@ class Inspector:
                 self.cut(t)
             pic = self.cam.straighten(f)
             e = self.learner.engine if self.learner else self.engine
-            edges = (int(e.pat.lines[0]), int(e.pat.lines[-1])) if e else self.cam.info["cotton"]
-            y = e.track.Y if e and e.cross and not e.covered else None
-            if y is not None and e.pat.match and e.track.fit < UNSURE_FIT * e.pat.match and t - self.connected > 5:
-                y = None                                   # perhaps another cloth: its rows mean nothing, the rod decides
-            feed = self.machine.update(f[:gray_rows], pic[0], t, edges, y)
+            # running / stopped never depends on the pattern: the rod decides (bars or cotton when a person hides it)
+            feed = self.machine.update(f[:gray_rows], pic[0], t, tuple(self.cam.info["cotton"]), None)
             was = self.still.moved
             if self.still.update(f[:gray_rows], t) != was:
                 self.event("info" if was else "error", "The camera is in its place again" if was else "The camera was moved")
