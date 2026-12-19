@@ -465,7 +465,7 @@ class Inspector:
             e = self.learner.engine if self.learner else self.engine
             edges = (int(e.pat.lines[0]), int(e.pat.lines[-1])) if e else self.cam.info["cotton"]
             y = e.track.Y if e and e.cross and not e.covered else None
-            if y is not None and e.pat.match and e.track.fit < UNSURE_FIT * e.pat.match and t - self.connected > 5:
+            if y is not None and (self.mismatch or e.pat.match and e.track.fit < UNSURE_FIT * e.pat.match and t - self.connected > 5):
                 y = None                                   # perhaps another cloth: its rows mean nothing, the rod decides
             feed = self.machine.update(f[:gray_rows], pic[0], t, edges, y)
             was = self.still.moved
