@@ -77,9 +77,11 @@ class Painter:
         tag(f, f"{DEFECTS[d.kind][0].upper()}  {word} {d.row}{f'-{d.row_end}' if d.row_end > d.row else ''}  {d.place}", a[0], a[1] - 14, col, .7)
         return float(a[0]), float(a[1]), float(b[0]), float(b[1])
 
-    def live(self, f, alarms, state, name):
+    def live(self, f, alarms, state, name, mismatch=False):
         e = self.e
-        if e.first_row is not None and not e.covered:
+        if mismatch:                                       # a grid of the wrong pattern only confuses
+            tag(f, "CLOTH DOES NOT MATCH THE PATTERN", 560, 560, RED, 1.1)
+        elif e.first_row is not None and not e.covered:
             Y, A = e.track.Y, e.track.shape()
             for k, r in sorted(e.rows.items()):
                 b = Y - e.P * k

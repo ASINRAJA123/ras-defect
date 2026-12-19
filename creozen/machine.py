@@ -5,6 +5,8 @@ import cv2
 import numpy as np
 
 RUNNING, STOPPED, UNKNOWN = "RUNNING", "STOPPED", "UNKNOWN"
+START_S = 5.0          # seconds of steady movement before a standing machine counts as running
+START_SHARE = .7       # share of those pictures that must show movement
 
 
 class Patch:
@@ -43,6 +45,8 @@ class Machine:
             self.bars.append((m, Patch(b["limit"])))
         self.past = deque()
         self.votes = deque()
+        self.start_votes = deque()
+        self.rod_move = False
         self.speeds = deque()
         self.speed = 22.0                                  # straightened pixels per second, updated all the time
         self.last_move = self.last_seen = None
@@ -87,10 +91,11 @@ class Machine:
         for (_, a), (_, b), (_, p) in zip(now["bars"], old["bars"], self.bars):
             d = np.abs(a - b).ravel()
             p.value = float(np.partition(d, -200)[-200:].mean())
+        self.rod_move = False
         if self.rods and not any(hid_r):
             seen = True
             if all(p.value >= p.limit for _, p in self.rods):
-                move = True
+                move = self.rod_move = True
                 why.append("rod")
         elif len(self.bars) > 1 and not any(hid_b):        # rod hidden: the white bars decide together
             seen = True
@@ -158,13 +163,21 @@ class Machine:
         moving = len(v) >= 3 and sum(v) >= .5 * len(v)     # one flash of movement is not enough
         if moving:
             self.last_move = t
+        # stopped -> running only after steady movement: a person walking past moves the rod area for a moment only
+        # only the rods can start a run: a person moves one rod area, the white bars and the cotton, never both rods together
+        self.start_votes.append((t, seen, self.rod_move))
+        while t - self.start_votes[0][0] > START_S:
+            self.start_votes.popleft()
+        sv = [m for _, s, m in self.start_votes if s]
+        steady = len(sv) >= 3 and t - self.start_votes[0][0] >= .8 * START_S and sum(sv) >= START_SHARE * len(sv)
         old = self.state
         if t - self.last_seen >= self.stop_after:
             self.state = UNKNOWN
         elif t - self.last_move >= self.stop_after:
             self.state = STOPPED
-        elif moving:
+        elif moving and (old == RUNNING or steady):
             self.state = RUNNING
         if self.state != old:
-            # a stop began when the last movement was seen, not when it was noticed
-            self.since = self.last_move if self.state == STOPPED else self.last_seen if self.state == UNKNOWN else t
+            # a stop began when the last movement was seen, not when it was noticed; a run when the steady movement began
+            first = next((tt for tt, s_, m in self.start_votes if s_ and m), t)
+            self.since = self.last_move if self.state == STOPPED else self.last_seen if self.state == UNKNOWN else first

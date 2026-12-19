@@ -386,7 +386,7 @@ class Inspector:
             return f
         if self.engine:
             self.recent = [q for q in self.recent if t - q[2] < 45]
-            return self.painter.live(f, [(d, a) for d, a, _ in self.recent], self.machine.state, self.pattern.name)
+            return self.painter.live(f, [(d, a) for d, a, _ in self.recent], self.machine.state, self.pattern.name, self.mismatch)
         tag(f, "NO PATTERN CHOSEN", 780, 540, (1, 72, 255), 1.1)
         return f
 
@@ -477,7 +477,8 @@ class Inspector:
                 except LearnError as x:
                     self.learner, self.learn_error = None, str(x)
                     self.event("error", str(x))
-            elif self.engine and not self.learned:
+            elif self.engine and not self.learned and self.machine.state != STOPPED:
+                # a standing cloth is not checked: the grid and the row count stay where they are
                 self.deliver(self.engine.process(pic, t, feed, f), t)
                 if not self.compare(f, pic, t):
                     self.fits(min(gap, 1.0))
